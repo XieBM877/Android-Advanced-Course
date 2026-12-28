@@ -1,0 +1,110 @@
+# 15 · RealCall 与 Dispatcher：第六个请求去哪了
+
+[← Service、BroadcastReceiver、ContentProvider：谁在主线程](14-components.md) · [路线](../ROADMAP.md) · [Interceptor：为什么请求与响应的日志是反序 →](16-interceptors.md)
+
+> **本课目标**：把 03 的线程池和 OkHttp 自己的准入名额分开。在仓库根目录运行 `python3 tools/study.py show 15` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
+
+同一域名同时发六个小请求，服务端却只看见五个。先问它们是不是共用一个 Dispatcher、是不是普通异步 HTTP 调用、前五个回调是否都没返回。不要一上来就改连接池。
+
+## 先走调用链
+
+```text
+调用方：OkHttpClient.newCall → RealCall；execute → 当前线程走拦截器 → 返回 Response
+调用方：enqueue → Dispatcher.enqueue → readyAsyncCalls → promoteAndExecute → executeOn
+默认执行器 worker：AsyncCall.run → 拦截器链 → onResponse 或 onFailure → finally finished → 再晋升
+```
+
+## 对着源码推演
+
+**源码 · okhttp:4.10.0**　`ok!okhttp3/internal/connection/RealCall.kt:147-157`
+
+```kotlin
+// 导读：原子门闩先把 false 改为 true。同步路径登记后直接进链，finally 只终结调度记账。
+override fun execute(): Response {
+  check(executed.compareAndSet(false, true)) { "Already Executed" }
+
+  timeout.enter()
+  callStart()
+  try {
+    client.dispatcher.executed(this)
+    return getResponseWithInterceptorChain()
+  } finally {
+    client.dispatcher.finished(this)
+  }
+```
+
+**源码 · okhttp:4.10.0**　`ok!okhttp3/internal/connection/RealCall.kt:160-165`
+
+```kotlin
+// 导读：异步入口共享同一门闩，不能先 enqueue 再对同一个 Call execute。
+override fun enqueue(responseCallback: Callback) {
+  check(executed.compareAndSet(false, true)) { "Already Executed" }
+
+  callStart()
+  client.dispatcher.enqueue(AsyncCall(responseCallback))
+}
+```
+
+`Request` 描述想做什么，`Call` 是这一次执行的状态。相同请求再发要构造新 Call 或 clone，并单独确认 body 能否重放。同步 execute 不使用下面的异步晋升名额；它仍可能因网络、连接、服务端资源而等待。在 Kotlin 中写进 `suspend fun` 并不会自动把同步调用移出主线程。
+
+**源码 · okhttp:4.10.0**　`ok!okhttp3/Dispatcher.kt:167-178`
+
+```kotlin
+// 导读：全局额度耗尽用 break；单一主机满用 continue，让队尾其他主机仍有机会。
+val i = readyAsyncCalls.iterator()
+while (i.hasNext()) {
+  val asyncCall = i.next()
+
+  if (runningAsyncCalls.size >= this.maxRequests) break // Max capacity.
+  if (asyncCall.callsPerHost.get() >= this.maxRequestsPerHost) continue // Host max capacity.
+
+  i.remove()
+  asyncCall.callsPerHost.incrementAndGet()
+  executableCalls.add(asyncCall)
+  runningAsyncCalls.add(asyncCall)
+}
+```
+
+4.10.0 的 `Dispatcher.kt:46,65` 默认值分别为 64、5，作用域是这个 Dispatcher 的普通异步请求。第六个同 host 的请求留在 ready，另一个 host 可先行。这里按 host 计，不是按 IP、连接或端口计；WebSocket 有单独的计数处理。先在同步区内移队、记账，再到锁外把临时列表交给 executor，避免把外部代码带进关键区。
+
+**源码 · okhttp:4.10.0**　`ok!okhttp3/internal/connection/RealCall.kt:516-526`
+
+```kotlin
+// 导读：进入 onResponse 前先置位。回调本身抛 IOException 不会再通知同一调用一次 onFailure。
+try {
+  val response = getResponseWithInterceptorChain()
+  signalledCallback = true
+  responseCallback.onResponse(this@RealCall, response)
+} catch (e: IOException) {
+  if (signalledCallback) {
+    // Do not signal the callback twice!
+    Platform.get().log("Callback failure for ${toLoggableString()}", Platform.INFO, e)
+  } else {
+    responseCallback.onFailure(this@RealCall, e)
+  }
+```
+
+`AsyncCall.run` 的 finally 在 `RealCall.kt:535–537` 归还调度名额。如果 onResponse 里做 2 秒解析，名额也多占约 2 秒；反过来，把未关闭的 Response 转交别处，回调虽已结束，连接资源仍可能被占着。第 18 课专门追这第二本账。
+
+## 设计模式与取舍
+
+RealCall 是一次性 Command，Dispatcher 是准入协调者，Callback 是完成通知。多一层队列提供全局和每主机限制，但也多一个需要监测的排队点。
+
+下面是用[六项设计原则](../DESIGN.md)做的评审，包含业务建议，不是对库作者意图的断言。
+
+| 原则 | 对照这个案例看 |
+|---|---|
+| SRP | 把准入、协议处理、业务解析分开。 |
+| OCP | 可配置执行器和拦截器而不改调用入口。 |
+| LSP | 替换 Call 实现时要保留一次性和取消语义。 |
+| ISP | 只需建请求的层可依赖 Call.Factory。 |
+| DIP | 向仓库注入工厂，测试可返回受控响应。 |
+| LoD | 页面只接收业务数据，不接触队列内部计数器。 |
+
+## 易混点与验证
+
+- **HTTP 失败与 I/O 失败**：得到 HTTP 500 仍有 Response，要看状态并关闭；没有正常取得响应的传输错误通常走 onFailure。
+- **running 与正在传字节**：已晋升、等待 executor 或正在回调都有可能算 running，计数还包含独立登记的同步调用。
+- **验证**：用 JVM 实验的无网络短路拦截器设置单 host 上限 1，闸门卡住第一个，数第二个是否在 queued。不要用外网延迟做断言。
+
+[闭卷练习 15](../exercises/15-real-call.md) · [← Service、BroadcastReceiver、ContentProvider：谁在主线程](14-components.md) · [路线](../ROADMAP.md) · [Interceptor：为什么请求与响应的日志是反序 →](16-interceptors.md)

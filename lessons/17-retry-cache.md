@@ -1,0 +1,96 @@
+# 17 · Retry、重定向与 HTTP 缓存：一次调用的多条路
+
+[← Interceptor：为什么请求与响应的日志是反序](16-interceptors.md) · [路线](../ROADMAP.md) · [连接池与 ResponseBody：谁让连接回到可用状态 →](18-connection.md)
+
+> **本课目标**：手推 302、缓存直返、条件请求 304 和重放限制。在仓库根目录运行 `python3 tools/study.py show 17` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
+
+服务端日志明明写 304，业务拿到的却是 200 和完整内容。读这段要分两层：外层决定要不要再走一轮，缓存层决定这一轮需不需要网络、最后交出哪份 body。
+
+## 先走调用链
+
+```text
+RetryAndFollowUp.intercept → 下游 proceed → IOException 时判断 recover，正常响应时判断 followUpRequest
+CacheInterceptor.intercept → CacheStrategy.Factory.compute → 直接用缓存、发请求或无法满足
+条件请求 → 网络 304 → 合并元数据并保留缓存实体 → 返回上层；重定向则外层可能再次入链
+```
+
+## 对着源码推演
+
+**源码 · okhttp:4.10.0**　`ok!okhttp3/internal/http/RetryAndFollowUpInterceptor.kt:151-160`
+
+```kotlin
+// 导读：这是传输异常的恢复门槛，不是“所有失败重试固定次数”。
+if (!client.retryOnConnectionFailure) return false
+
+// We can't send the request body again.
+if (requestSendStarted && requestIsOneShot(e, userRequest)) return false
+
+// This exception is fatal.
+if (!isRecoverable(e, requestSendStarted)) return false
+
+// No more routes to attempt.
+if (!call.retryAfterFailure()) return false
+```
+
+请求已经发出且 body 只能读一次时不能盲目重放。即使字节可重放，也不能证明服务端没有执行上一笔提交。302 等 HTTP 响应走 `followUpRequest`，不是 catch 分支；新目标、方法、配置、body 可重放性都会影响决定。`RetryAndFollowUpInterceptor.kt:119–127` 会检查后续请求体、关闭旧 body 并限制 follow-up，别把它当所有 I/O 恢复的计数器。
+
+| networkRequest | cacheResponse | 本轮动作 |
+|---|---|---|
+| 无 | 无 | 不能上网也无可用表示时，合成 504 |
+| 无 | 有 | 直接取缓存 |
+| 有 | 无 | 正常网络请求 |
+| 有 | 有 | 带验证条件访问网络，保留旧表示待判定 |
+
+**源码 · okhttp:4.10.0**　`ok!okhttp3/internal/cache/CacheInterceptor.kt:79-85`
+
+```kotlin
+// 导读：两者都为空的情况已在前面返回，所以这里才可以使用非空断言。
+if (networkRequest == null) {
+  return cacheResponse!!.newBuilder()
+      .cacheResponse(stripBody(cacheResponse))
+      .build().also {
+        listener.cacheHit(call, it)
+      }
+}
+```
+
+**源码 · okhttp:4.10.0**　`ok!okhttp3/internal/cache/CacheInterceptor.kt:105-114`
+
+```kotlin
+// 导读：从旧 Response 构建，合并头并记录网络与缓存来源；关闭的是这次网络响应体。
+if (networkResponse?.code == HTTP_NOT_MODIFIED) {
+  val response = cacheResponse.newBuilder()
+      .headers(combine(cacheResponse.headers, networkResponse.headers))
+      .sentRequestAtMillis(networkResponse.sentRequestAtMillis)
+      .receivedResponseAtMillis(networkResponse.receivedResponseAtMillis)
+      .cacheResponse(stripBody(cacheResponse))
+      .networkResponse(stripBody(networkResponse))
+      .build()
+
+  networkResponse.body!!.close()
+```
+
+例：本地 200 保存了 ETag，已过期且策略允许验证。`CacheStrategy.kt:200–201` 选择 `If-None-Match`。若网络回 304，最终仍可用原 200 的实体，`response.networkResponse?.code` 显示 304；若回带新内容的 200，则走替换路径。需要实际配置 Cache、响应可存储且条目可用，不能只因 URL 相同就推断命中。Java 看 `networkResponse()` 时也要判 null。
+
+## 设计模式与取舍
+
+CacheStrategy 将决策结果交给执行者，Retry 层像控制循环。分层允许缓存和重定向配合，代价是顶层状态码不等于全部线上事实。
+
+下面是用[六项设计原则](../DESIGN.md)做的评审，包含业务建议，不是对库作者意图的断言。
+
+| 原则 | 对照这个案例看 |
+|---|---|
+| SRP | 分离新鲜度计算、网络动作和业务补偿。 |
+| OCP | 在业务层扩展幂等策略，不修改连接恢复逻辑。 |
+| LSP | 缓存表示需要匹配请求条件，不能用另一用户的数据替代。 |
+| ISP | 调用方只需最终实体与必要的来源信息。 |
+| DIP | 仓库面向请求接口，缓存策略由客户端装配。 |
+| LoD | 不要让页面依赖磁盘缓存的内部 key 布局。 |
+
+## 易混点与验证
+
+- **no-cache 与 no-store**：前者强调复用前验证，后者限制存储；具体还要看客户端策略和已有条目。
+- **重定向与异常恢复**：关闭 retryOnConnectionFailure 不等于同时禁用所有重定向。
+- **验证（需受控 HTTP 服务）**：先完整读取并关闭可缓存的 200，再让同 URL 过期，服务端按 ETag 回 304。对比最终 code、两份来源 code 和服务端计数，不对来源对象二次读 body。
+
+[闭卷练习 17](../exercises/17-retry-cache.md) · [← Interceptor：为什么请求与响应的日志是反序](16-interceptors.md) · [路线](../ROADMAP.md) · [连接池与 ResponseBody：谁让连接回到可用状态 →](18-connection.md)

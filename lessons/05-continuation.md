@@ -1,0 +1,94 @@
+# 05 · suspend：回调先到和后到为何都能继续
+
+[← apply、let 与 lazy：谁返回谁，谁保存结果](04-kotlin-functions.md) · [路线](../ROADMAP.md) · [Job：一个子任务失败，谁要陪它结束 →](06-job.md)
+
+> **本课目标**：用返回值、挂起标记和 resumeWith 解释两种时序。在仓库根目录运行 `python3 tools/study.py show 05` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
+
+一个 `suspend` 函数有时在原栈直接返回，有时稍后从回调继续。不要预设“暂停了线程”。真正保存的是剩余计算需要的状态，而线程可以去做别的事。
+
+## 先走调用链
+
+```text
+调用协程：suspendCoroutine → 建 SafeContinuation → 注册回调 → getOrThrow
+快路径：回调先 resume → 缓存结果 → getOrThrow 直接取出
+慢路径：先标为 COROUTINE_SUSPENDED → 原栈返回 → 回调 resumeWith → delegate → 状态机
+```
+
+## 对着源码推演
+
+**源码 · kotlin-stdlib:2.1.10**　`kt!jvmMain/kotlin/coroutines/SafeContinuationJvm.kt:35-45`
+
+```kotlin
+// 导读：CAS 竞争的是本次挂起点的决定权。先到的结果只存起来，已挂起才委托恢复。
+public actual override fun resumeWith(result: Result<T>) {
+    while (true) { // lock-free loop
+        val cur = this.result // atomic read
+        when {
+            cur === UNDECIDED -> if (RESULT.compareAndSet(this, UNDECIDED, result.value)) return
+            cur === COROUTINE_SUSPENDED -> if (RESULT.compareAndSet(this, COROUTINE_SUSPENDED, RESUMED)) {
+                delegate.resumeWith(result)
+                return
+            }
+            else -> throw IllegalStateException("Already resumed")
+        }
+```
+
+**源码 · kotlin-stdlib:2.1.10**　`kt!jvmMain/kotlin/coroutines/SafeContinuationJvm.kt:50-59`
+
+```kotlin
+// 导读：先读到 UNDECIDED 还不够，回调可能在读与写之间到达；失败要重读。
+internal actual fun getOrThrow(): Any? {
+    var result = this.result // atomic read
+    if (result === UNDECIDED) {
+        if (RESULT.compareAndSet(this, UNDECIDED, COROUTINE_SUSPENDED)) return COROUTINE_SUSPENDED
+        result = this.result // reread volatile var
+    }
+    return when {
+        result === RESUMED -> COROUTINE_SUSPENDED // already called continuation, indicate COROUTINE_SUSPENDED upstream
+        result is Result.Failure -> throw result.exception
+        else -> result // either COROUTINE_SUSPENDED or data
+```
+
+手推两条线。同步缓存命中：`UNDECIDED → 值 42`，注册返回后直接取 42，不再次回调外层。异步命中：`UNDECIDED → COROUTINE_SUSPENDED → RESUMED`，结果经 delegate 交出去。第二次 resume 命中非法分支，不会多返回一次。如果双方同时竞争，原子转换防止两条线都把后续代码跑一遍。
+
+**源码 · kotlin-stdlib:2.1.10**　`kt!jvmMain/kotlin/coroutines/jvm/internal/ContinuationImpl.kt:31-39`
+
+```kotlin
+// 导读：invokeSuspend 再次挂起时立刻退出；普通返回与抛错被包装成不同的 Result。
+val outcome: Result<Any?> =
+    try {
+        val outcome = invokeSuspend(param)
+        if (outcome === COROUTINE_SUSPENDED) return
+        Result.success(outcome)
+    } catch (exception: Throwable) {
+        Result.failure(exception)
+    }
+releaseIntercepted() // this state machine instance is terminating
+```
+
+从 Java 视角可以用 `Object read(Continuation<? super String> next)` 理解 JVM 降低后的形状（示意，不是实际反编译）。返回 Object 是为了容纳结果或特殊标志；编译器把跨挂起点要用的局部量保存在状态机中。恢复时由 label 决定从哪里继续，底层循环还会向上交付完成结果。**调用回调的线程**不必是**执行后续业务的线程**，拦截后的 continuation 可以重新调度。
+
+`suspendCoroutine` 本身不是取消协议。可取消的一次性 API 通常用 `suspendCancellableCoroutine`，注册取消清理，并保证重复回调、注册与取消竞态下资源只交付或释放一次；多次发值应换流模型。
+
+## 设计模式与取舍
+
+把 callback 接到 suspend 是 Adapter；Continuation 是剩余计算的载体。这里的状态迁移是真实机制，不必声称每个状态都是 GoF State 子类。
+
+下面是用[六项设计原则](../DESIGN.md)做的评审，包含业务建议，不是对库作者意图的断言。
+
+| 原则 | 对照这个案例看 |
+|---|---|
+| SRP | 桥接层只管结果、失败与注销。 |
+| OCP | 新增回调源时复用统一的挂起接口。 |
+| LSP | 实现必须遵循一次完成约定。 |
+| ISP | 单次结果接口不承担持续订阅。 |
+| DIP | 上层依赖 suspend 函数而非 SDK 回调类。 |
+| LoD | 业务层不检查编译器生成的 label。 |
+
+## 易混点与验证
+
+- **挂起与阻塞**：在 suspend 函数里调用 `Thread.sleep` 依旧会占着线程。
+- **resume 与立刻执行**：恢复可能被 dispatcher 排队；本课 SafeContinuation 的细节不能直接套到所有 kotlinx 原语。
+- **验证**：运行实验，比较立即 resume 与保存 continuation 后再 resume 的日志顺序。观察回调注册返回与后续业务的相对位置。
+
+[闭卷练习 05](../exercises/05-continuation.md) · [← apply、let 与 lazy：谁返回谁，谁保存结果](04-kotlin-functions.md) · [路线](../ROADMAP.md) · [Job：一个子任务失败，谁要陪它结束 →](06-job.md)

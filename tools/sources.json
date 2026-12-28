@@ -1,0 +1,78 @@
+{
+  "a": [
+    "Android SDK Sources · API 35 rev 1",
+    null
+  ],
+  "kt": [
+    "org.jetbrains.kotlin:kotlin-stdlib:2.1.10",
+    "55eeee93b590f95e3de1cb7a7cb55db590bb86eb64fdc64a8e9ab7c5456117bf"
+  ],
+  "co": [
+    "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.10.2",
+    "cd86e9635cc7ac1b7d9854ed589e3041fb11cc67d2273e7d312278ba5628e2c8"
+  ],
+  "ok": [
+    "com.squareup.okhttp3:okhttp:4.10.0",
+    "98c37e0a2c5da5a6e1b05bf1b022327a7d4e3acc2a95e1e2dee6191585b91330"
+  ],
+  "lc": [
+    "androidx.lifecycle:lifecycle-runtime-android:2.8.7",
+    "923c07d8100cb467134319cebf9308a0bea7c4ecb96d95efb2dd821347ce835e"
+  ],
+  "ac": [
+    "androidx.activity:activity:1.9.3",
+    "3b95a45ba13704e4872ba0f2755b13ab7013e7f7c08bb8a208417a2b66622e74"
+  ],
+  "vm": [
+    "androidx.lifecycle:lifecycle-viewmodel-android:2.8.7",
+    "97e3384e8a9292d1f68a2372e4109264ff42dbf7456b3eac068b4c2699adc1fd"
+  ],
+  "sv": [
+    "androidx.lifecycle:lifecycle-viewmodel-savedstate:2.8.7",
+    "e2a94fd97d7ecc72b7716dc98995fab44be80caf426d9fdb407b2109d4f853b1"
+  ],
+  "ld": [
+    "androidx.lifecycle:lifecycle-livedata-core:2.8.7",
+    "95e6cad5bc5fd8f99d082639cb4d985375e9cacfb2f6c3e7c634782f14b14e13"
+  ],
+  "fr": [
+    "androidx.fragment:fragment:1.5.4",
+    "388140b5e899ea70dceb7de93ebe732b7d534a14ca87014895faf19ef74ac8fe"
+  ],
+  "nav": [
+    "androidx.navigation:navigation-runtime:2.8.9",
+    "804776520a2fc7ce4f123c93c37a10ada32ce04e40ba002822b34ca4f991ab6f"
+  ],
+  "nc": [
+    "androidx.navigation:navigation-common:2.8.9",
+    "cb091795a63c0a0977f5411e67b1f51ec4179cc4b5647d2e93dff29ee1eb3f7a"
+  ],
+  "rv": [
+    "androidx.recyclerview:recyclerview:1.3.0",
+    "f48a2e95d0e2946cb5c61d46e0aafe2be37753b3afc16ae661a611b8e6869dd2"
+  ],
+  "room": [
+    "androidx.room:room-runtime-android:2.7.2",
+    "814197071ad09f45a8ce1edb2c765153aa59c9db35737fa91ab40fd91774f524"
+  ],
+  "ds": [
+    "androidx.datastore:datastore-core-android:1.1.1",
+    "889d33bafbc7b9827a2461eebe07b8a42b15612cfe9c83df49439b8d74ec87d7"
+  ],
+  "pg": [
+    "androidx.paging:paging-common-android:3.3.2",
+    "9c4eaf6838caf849360b8927da2273136a3da00fad84395e1f993dc43ab6f49c"
+  ],
+  "work": [
+    "androidx.work:work-runtime:2.9.1",
+    "f8a3738d0dffa1b8fd4b98a0a89f6d6f809d9155d9dd368d6f87877b5fd9f16f"
+  ],
+  "cmp": [
+    "androidx.compose.runtime:runtime-android:1.7.5",
+    "8a428e4b58828d004e96c7257db9ceb673832dab3e1da1756328fc7d5d5c33ef"
+  ],
+  "hilt": [
+    "com.google.dagger:hilt-android:2.56.2",
+    "9bc40ebd1424923e2afff5033bc5eae920c6da87e79116ee7d3c740996cfcc6c"
+  ]
+}

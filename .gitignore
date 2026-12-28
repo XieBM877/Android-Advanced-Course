@@ -1,0 +1,10 @@
+.DS_Store
+.idea/
+.gradle/
+build/
+.sources/
+*.class
+*.jar
+*.aar
+__pycache__/
+local.properties

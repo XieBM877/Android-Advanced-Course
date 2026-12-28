@@ -1,6 +1,6 @@
 # 27 · Paging 3：刷新为什么不是加载下一页
 
-[← DataStore：两个并发加一为什么能变成二](26-datastore.md) · [路线](../ROADMAP.md) · [WorkManager：持久任务为何不是定时器 →](28-work.md)
+← [26 DataStore：两个并发加一为什么能变成二](26-datastore.md) · [内容目录](../CONTENTS.md) · [28 WorkManager：持久任务为何不是定时器](28-work.md) →
 
 > **本课目标**：区分 generation、loadKey、失效和 retry。在仓库根目录运行 `python3 tools/study.py show 27` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -12,6 +12,20 @@
 Pager.flow 被收集 → PageFetcher 处理刷新信号 → generateNewPagingSource → 选 initialKey → PageFetcherSnapshot
 新一代：doInitialLoad → PagingSource.load(Refresh) → 插页并更新状态 → 消费访问位置提示
 同一代：靠近边界触发 Append 或 Prepend；错误可 retry；失效通知推动生成下一代
+```
+
+```mermaid
+sequenceDiagram
+    participant A as 列表
+    participant B as Pager
+    participant C as 工厂
+    participant D as 数据源
+    A->>B: 启动收集
+    B->>C: 创建一代新数据源
+    D-->>A: 刷新结果
+    A->>D: 接近边界触发追加
+    D->>B: 失效
+    B->>C: 新代使用新实例
 ```
 
 ## 对着源码推演
@@ -94,4 +108,4 @@ PagingSource 工厂隔离每代状态；分页加载有按需迭代的特点，R
 - **cachedIn 与持久化**：在 scope 内共享分页数据不等于进程死亡后离线可用。
 - **验证**：给工厂返回的 source 编号，记录 load 类型、key、loadSize 与响应。分别触发一次 APPEND 错误、retry、refresh，观察何时编号变化。
 
-[闭卷练习 27](../exercises/27-paging.md) · [← DataStore：两个并发加一为什么能变成二](26-datastore.md) · [路线](../ROADMAP.md) · [WorkManager：持久任务为何不是定时器 →](28-work.md)
+[闭卷练习 27](../exercises/27-paging.md) · ← [26 DataStore：两个并发加一为什么能变成二](26-datastore.md) · [内容目录](../CONTENTS.md) · [28 WorkManager：持久任务为何不是定时器](28-work.md) →

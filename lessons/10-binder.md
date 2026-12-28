@@ -1,6 +1,6 @@
 # 10 · Binder：看似普通的方法调用在哪里换了进程
 
-[← MessageQueue 与 Choreographer：到点为何还不跑](09-message-queue.md) · [路线](../ROADMAP.md) · [ActivityThread：从进程绑定到 Activity.onCreate →](11-activity.md)
+← [41 DeliQueue 的睡眠握手：如何避免丢唤醒](41-wake-race.md) · [内容目录](../CONTENTS.md) · [44 Binder native 与驱动：请求怎样等到 reply](44-binder-driver.md) →
 
 > **本课目标**：辨认本地分支、Proxy、Stub 和线程切换边界。在仓库根目录运行 `python3 tools/study.py show 10` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -12,6 +12,21 @@
 发送方：Messenger.send → IMessenger.send；本地可直接到 MessengerImpl.send
 远端：生成的 Proxy → BinderProxy.transact → transactNative ⇢ Binder driver ⇢ 目标进程 Binder 线程
 接收方：Binder.execTransact → onTransact → Stub 分派 → MessengerImpl.send → Handler.sendMessage ⇢ 目标 Looper
+```
+
+```mermaid
+sequenceDiagram
+    participant A as 调用方
+    participant B as 代理
+    participant C as Binder驱动
+    participant D as 目标进程
+    participant E as Handler
+    participant F as Looper
+    A->>B: 远端 Messenger.send
+    B->>C: 提交事务
+    C->>D: Stub 分派
+    D->>E: 记录身份后 sendMessage
+    E->>F: 进入目标队列等待执行
 ```
 
 ## 对着源码推演
@@ -78,4 +93,4 @@ AIDL Proxy 隐藏传输细节，Stub 接收并分派；Messenger 再把接口适
 - **同步返回与业务完成**：就算投递方法已经返回，队列里的 render 也可能还没执行。
 - **验证（设备）**：在自有调试应用对比同进程和 `:worker` 服务，记录两端 PID、TID、Stub 入口及 Handler 回调。不要依靠线程名字判断是否跨进程。
 
-[闭卷练习 10](../exercises/10-binder.md) · [← MessageQueue 与 Choreographer：到点为何还不跑](09-message-queue.md) · [路线](../ROADMAP.md) · [ActivityThread：从进程绑定到 Activity.onCreate →](11-activity.md)
+[闭卷练习 10](../exercises/10-binder.md) · ← [41 DeliQueue 的睡眠握手：如何避免丢唤醒](41-wake-race.md) · [内容目录](../CONTENTS.md) · [44 Binder native 与驱动：请求怎样等到 reply](44-binder-driver.md) →

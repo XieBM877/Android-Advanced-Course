@@ -1,6 +1,6 @@
 # 26 · DataStore：两个并发加一为什么能变成二
 
-[← Room：一次写入怎样让查询 Flow 更新](25-room.md) · [路线](../ROADMAP.md) · [Paging 3：刷新为什么不是加载下一页 →](27-paging.md)
+← [25 Room：一次写入怎样让查询 Flow 更新](25-room.md) · [内容目录](../CONTENTS.md) · [27 Paging 3：刷新为什么不是加载下一页](27-paging.md) →
 
 > **本课目标**：拆开排队、读改写、持久化和调用方恢复。在仓库根目录运行 `python3 tools/study.py show 26` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -12,6 +12,20 @@
 调用协程：updateData → 检查嵌套 → Message.Update(transform, ack, ...) → writeActor.offer → ack.await
 写入处理：handleUpdate → transformAndWrite → coordinator.lock → 读当前数据 → 调用 transform
 数据变化：writeData → 更新版本与存储 → 更新缓存 → 完成 ack；异常则向调用者传播
+```
+
+```mermaid
+sequenceDiagram
+    participant A as 写者甲
+    participant B as Actor
+    participant C as 写者乙
+    participant D as 存储
+    A->>B: 提交变换并等待回执
+    C->>B: 再提交一个变换
+    B->>D: 从零计算一并提交
+    B-->>A: 完成
+    B->>D: 重新从一计算二并提交
+    B-->>C: 完成
 ```
 
 ## 对着源码推演
@@ -105,4 +119,4 @@ storageConnection.writeScope {
 - **DataStore 与 Room**：小型整体设置与多表关联查询是两类需求，不能因两者有 Flow 就互换。
 - **验证（设备或 JVM DataStore 测试）**：用屏障确保两个错误示例先读完 0 再写，重建临时文件做正确对照；另让变换抛错，核对下一次成功读取的状态。
 
-[闭卷练习 26](../exercises/26-datastore.md) · [← Room：一次写入怎样让查询 Flow 更新](25-room.md) · [路线](../ROADMAP.md) · [Paging 3：刷新为什么不是加载下一页 →](27-paging.md)
+[闭卷练习 26](../exercises/26-datastore.md) · ← [25 Room：一次写入怎样让查询 Flow 更新](25-room.md) · [内容目录](../CONTENTS.md) · [27 Paging 3：刷新为什么不是加载下一页](27-paging.md) →

@@ -1,6 +1,6 @@
 # 24 · RecyclerView：复用的到底是什么
 
-[← Navigation：同一目的地为何有两个 ViewModel](23-navigation.md) · [路线](../ROADMAP.md) · [Room：一次写入怎样让查询 Flow 更新 →](25-room.md)
+← [23 Navigation：同一目的地为何有两个 ViewModel](23-navigation.md) · [内容目录](../CONTENTS.md) · [51 App Startup、AppCompat 与 Core KTX：启动隐形成本](51-startup.md) →
 
 > **本课目标**：区分缓存命中、重新绑定和异步 diff 过期。在仓库根目录运行 `python3 tools/study.py show 24` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -11,6 +11,21 @@
 ```text
 UI 布局：LayoutManager → Recycler.getViewForPosition → tryGetViewHolderForPositionByDeadline → 候选查找 → 必要时创建和 bind
 新旧非空不同列表：ListAdapter.submitList → AsyncListDiffer.submitList ⇢ 后台 DiffUtil ⇢ 主执行器校验 generation → latchList → 更新通知
+```
+
+```mermaid
+sequenceDiagram
+    participant A as 布局管理器
+    participant B as 回收器
+    participant C as 池
+    participant D as 适配器
+    participant E as 后台计算
+    participant F as 主线程
+    A->>B: 请求某个位置
+    B->>C: 缓存失配后按类型查找
+    B->>D: 需要时重新绑定
+    E-->>F: diff 计算完成
+    F->>D: 只提交仍为当前代的结果
 ```
 
 ## 对着源码推演
@@ -91,4 +106,4 @@ RecyclerView 结合 Adapter、对象池和可替换的 LayoutManager。AsyncList
 - **commitCallback 与必达通知**：过时代的 diff 可能被丢弃，不能拿每次回调当业务确认。
 - **验证（设备）**：打印 holder 身份、绑定 ID、图片请求 ID 与完成顺序。固定让 A 晚于 B 返回，再用“同引用提交”和“新不可变快照”对照。
 
-[闭卷练习 24](../exercises/24-recycler.md) · [← Navigation：同一目的地为何有两个 ViewModel](23-navigation.md) · [路线](../ROADMAP.md) · [Room：一次写入怎样让查询 Flow 更新 →](25-room.md)
+[闭卷练习 24](../exercises/24-recycler.md) · ← [23 Navigation：同一目的地为何有两个 ViewModel](23-navigation.md) · [内容目录](../CONTENTS.md) · [51 App Startup、AppCompat 与 Core KTX：启动隐形成本](51-startup.md) →

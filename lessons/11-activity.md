@@ -1,6 +1,6 @@
 # 11 · ActivityThread：从进程绑定到 Activity.onCreate
 
-[← Binder：看似普通的方法调用在哪里换了进程](10-binder.md) · [路线](../ROADMAP.md) · [ViewRootImpl：从 requestLayout 到一帧 →](12-view-root.md)
+← [44 Binder native 与驱动：请求怎样等到 reply](44-binder-driver.md) · [内容目录](../CONTENTS.md) · [42 Zygote、AMS、进程绑定：冷启动到底冷在哪](42-zygote.md) →
 
 > **本课目标**：区分冷启动、事务投递、实例创建和生命周期回调。在仓库根目录运行 `python3 tools/study.py show 11` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -12,6 +12,20 @@
 普通冷启动：主线程 H.BIND_APPLICATION → handleBindApplication → makeApplicationInner → installContentProviders → callApplicationOnCreate
 启动事务：ApplicationThread.scheduleTransaction → ClientTransactionHandler.scheduleTransaction ⇢ H.EXECUTE_TRANSACTION
 主线程：TransactionExecutor → LaunchActivityItem.execute → handleLaunchActivity → performLaunchActivity → Instrumentation.callActivityOnCreate → Activity.performCreate → onCreate
+```
+
+```mermaid
+sequenceDiagram
+    participant A as 系统
+    participant B as 应用主线程
+    participant C as Provider
+    participant D as Application
+    participant E as Activity
+    A->>B: 绑定应用
+    B->>C: 安装并调用 onCreate
+    B->>D: 调用 onCreate
+    A->>B: 投递启动事务
+    B->>E: attach 后调用 onCreate
 ```
 
 ## 对着源码推演
@@ -101,4 +115,4 @@ ClientTransaction 与事务项具有 Command 角色，Instrumentation 是创建�
 - **onCreate 与首帧**：内容准备好不表示已经 measure，更不表示屏幕已呈现。
 - **验证（设备）**：在调试包的 Provider、Application、Activity 构造、onCreate、首个帧回调打印 PID 与 uptime。比较首次进入、旋转和返回前台，不把帧回调当像素呈现证明。
 
-[闭卷练习 11](../exercises/11-activity.md) · [← Binder：看似普通的方法调用在哪里换了进程](10-binder.md) · [路线](../ROADMAP.md) · [ViewRootImpl：从 requestLayout 到一帧 →](12-view-root.md)
+[闭卷练习 11](../exercises/11-activity.md) · ← [44 Binder native 与驱动：请求怎样等到 reply](44-binder-driver.md) · [内容目录](../CONTENTS.md) · [42 Zygote、AMS、进程绑定：冷启动到底冷在哪](42-zygote.md) →

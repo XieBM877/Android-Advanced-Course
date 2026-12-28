@@ -1,6 +1,6 @@
 # 25 · Room：一次写入怎样让查询 Flow 更新
 
-[← RecyclerView：复用的到底是什么](24-recycler.md) · [路线](../ROADMAP.md) · [DataStore：两个并发加一为什么能变成二 →](26-datastore.md)
+← [53 View Binding 与 Data Binding：生成代码与重新绑定](53-binding.md) · [内容目录](../CONTENTS.md) · [26 DataStore：两个并发加一为什么能变成二](26-datastore.md) →
 
 > **本课目标**：追踪事务提交、失效通知与重新查询。在仓库根目录运行 `python3 tools/study.py show 25` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -12,6 +12,21 @@
 收集侧：生成的 DAO 调用 FlowBuilder.createFlow → InvalidationTracker.createFlow → conflate → performSuspending 执行查询
 写入侧：internalPerform → 必要时 sync → 外层写事务 → refreshAsync ⇢ 检查失效表 → 增加版本
 读侧：相关表版本变化 → 上游发射 → map 再查询 → 下游接收新结果
+```
+
+```mermaid
+sequenceDiagram
+    participant A as 收集端
+    participant B as 失效跟踪器
+    participant C as 查询器
+    participant D as 写入端
+    participant E as 数据库
+    A->>B: 首次订阅
+    B->>C: 初始查询
+    D->>E: 事务提交
+    E->>B: 相关表变化
+    B->>C: 重新执行 SQL
+    C-->>A: 返回新快照
 ```
 
 ## 对着源码推演
@@ -90,4 +105,4 @@ DAO 隔离查询契约，InvalidationTracker 体现 Observer。以表为粒度�
 - **可观察查询与永久缓存**：冷查询再次收集可重新执行；共享要另选 owner 和启动策略。
 - **验证（设备）**：调试库打开查询回调，分别改同表另一用户、当前用户和无关表；统计 SQL、Flow、render 三处次数。先保证事务提交并等待异步通知。
 
-[闭卷练习 25](../exercises/25-room.md) · [← RecyclerView：复用的到底是什么](24-recycler.md) · [路线](../ROADMAP.md) · [DataStore：两个并发加一为什么能变成二 →](26-datastore.md)
+[闭卷练习 25](../exercises/25-room.md) · ← [53 View Binding 与 Data Binding：生成代码与重新绑定](53-binding.md) · [内容目录](../CONTENTS.md) · [26 DataStore：两个并发加一为什么能变成二](26-datastore.md) →

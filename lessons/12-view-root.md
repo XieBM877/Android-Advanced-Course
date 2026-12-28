@@ -1,6 +1,6 @@
 # 12 · ViewRootImpl：从 requestLayout 到一帧
 
-[← ActivityThread：从进程绑定到 Activity.onCreate](11-activity.md) · [路线](../ROADMAP.md) · [ViewGroup：孩子为什么收到 CANCEL →](13-touch.md)
+← [43 ATMS 与 WMS：启动成功为什么还没有首帧](43-atms.md) · [内容目录](../CONTENTS.md) · [13 ViewGroup：孩子为什么收到 CANCEL](13-touch.md) →
 
 > **本课目标**：找到合帧点，区分测量、布局、绘制与真正呈现。在仓库根目录运行 `python3 tools/study.py show 12` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -12,6 +12,20 @@
 UI：View.requestLayout → 向父级传播 → ViewRootImpl.requestLayout → scheduleTraversals
 帧回调：TraversalRunnable.run → doTraversal → performTraversals
 需要各阶段时：performMeasure → 根 View.measure；performLayout → 根 View.layout；performDraw → draw 路径
+```
+
+```mermaid
+sequenceDiagram
+    participant A as 子View
+    participant B as ViewRootImpl
+    participant C as 帧调度
+    participant D as 视图树
+    participant E as 渲染端
+    A->>B: 向上传播 requestLayout
+    B->>C: 合并预约
+    C-->>B: doTraversal
+    B->>D: 必要时测量布局绘制
+    D->>E: 记录并提交本帧工作
 ```
 
 ## 对着源码推演
@@ -83,4 +97,4 @@ View 树具有 Composite 特征；measure/onMeasure、layout/onLayout 体现模�
 - **post 与布局完成**：普通 post 是队列动作，不是“下次布局已完成”的契约；关心下一次 layout 可监听布局变化。
 - **验证（设备）**：给同一个自定义 View 的 onMeasure、onLayout、onDraw 打点，记录规格、measuredWidth、width 和帧号。改变背景色与改变宽度做对照。
 
-[闭卷练习 12](../exercises/12-view-root.md) · [← ActivityThread：从进程绑定到 Activity.onCreate](11-activity.md) · [路线](../ROADMAP.md) · [ViewGroup：孩子为什么收到 CANCEL →](13-touch.md)
+[闭卷练习 12](../exercises/12-view-root.md) · ← [43 ATMS 与 WMS：启动成功为什么还没有首帧](43-atms.md) · [内容目录](../CONTENTS.md) · [13 ViewGroup：孩子为什么收到 CANCEL](13-touch.md) →

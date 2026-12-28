@@ -1,6 +1,6 @@
 # 04 · apply、let 与 lazy：谁返回谁，谁保存结果
 
-[← ThreadPoolExecutor：排队、拒绝与消失的异常](03-executor.md) · [路线](../ROADMAP.md) · [suspend：回调先到和后到为何都能继续 →](05-continuation.md)
+← [35 JMM、ReentrantLock 与 AQS：唤醒为什么不等于拿锁](35-jmm-aqs.md) · [内容目录](../CONTENTS.md) · [05 suspend：回调先到和后到为何都能继续](05-continuation.md) →
 
 > **本课目标**：分清接收者、调用次数和 JVM 的安全发布。在仓库根目录运行 `python3 tools/study.py show 04` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -12,6 +12,20 @@
 调用点：receiver.apply → 以 receiver 为 this 执行 block → 返回 receiver
 调用点：receiver.let → block(receiver) → 返回 block 结果
 首次读委托属性：getValue → Lazy.value → 检查哨兵 → 锁内复查 → 初始化并发布
+```
+
+```mermaid
+sequenceDiagram
+    participant A as 调用者
+    participant B as 扩展函数
+    participant C as 委托
+    participant D as 初始化器
+    A->>B: 传接收者与 lambda
+    B-->>A: apply 返回原对象，let 返回计算值
+    A->>C: 首次读 value
+    C->>D: 锁内复查后计算
+    D-->>C: 成功后缓存
+    C-->>A: 后续读走快路
 ```
 
 ## 对着源码推演
@@ -90,4 +104,4 @@ return synchronized(lock) {
 - **同步与线程切换**：锁不会把磁盘操作从主线程移走。
 - **验证**：实验中让第一次初始化抛错，第二次成功，第三次命中。查看计数而非仅凭返回内容判断是否缓存。
 
-[闭卷练习 04](../exercises/04-kotlin-functions.md) · [← ThreadPoolExecutor：排队、拒绝与消失的异常](03-executor.md) · [路线](../ROADMAP.md) · [suspend：回调先到和后到为何都能继续 →](05-continuation.md)
+[闭卷练习 04](../exercises/04-kotlin-functions.md) · ← [35 JMM、ReentrantLock 与 AQS：唤醒为什么不等于拿锁](35-jmm-aqs.md) · [内容目录](../CONTENTS.md) · [05 suspend：回调先到和后到为何都能继续](05-continuation.md) →

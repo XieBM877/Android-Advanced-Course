@@ -1,6 +1,6 @@
 # 05 · suspend：回调先到和后到为何都能继续
 
-[← apply、let 与 lazy：谁返回谁，谁保存结果](04-kotlin-functions.md) · [路线](../ROADMAP.md) · [Job：一个子任务失败，谁要陪它结束 →](06-job.md)
+← [04 apply、let 与 lazy：谁返回谁，谁保存结果](04-kotlin-functions.md) · [内容目录](../CONTENTS.md) · [36 Java 反射与 Kotlin 字节码：泛型去哪了](36-jvm-abi.md) →
 
 > **本课目标**：用返回值、挂起标记和 resumeWith 解释两种时序。在仓库根目录运行 `python3 tools/study.py show 05` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -12,6 +12,19 @@
 调用协程：suspendCoroutine → 建 SafeContinuation → 注册回调 → getOrThrow
 快路径：回调先 resume → 缓存结果 → getOrThrow 直接取出
 慢路径：先标为 COROUTINE_SUSPENDED → 原栈返回 → 回调 resumeWith → delegate → 状态机
+```
+
+```mermaid
+sequenceDiagram
+    participant A as 调用方
+    participant B as SafeContinuation
+    participant C as 异步回调
+    participant D as 状态机
+    A->>B: 注册期间可能同步回调
+    B-->>A: 早到结果直接返回
+    A->>B: 另一轮先标记已挂起
+    C->>B: 稍后 resumeWith
+    B->>D: 恢复后续计算
 ```
 
 ## 对着源码推演
@@ -91,4 +104,4 @@ releaseIntercepted() // this state machine instance is terminating
 - **resume 与立刻执行**：恢复可能被 dispatcher 排队；本课 SafeContinuation 的细节不能直接套到所有 kotlinx 原语。
 - **验证**：运行实验，比较立即 resume 与保存 continuation 后再 resume 的日志顺序。观察回调注册返回与后续业务的相对位置。
 
-[闭卷练习 05](../exercises/05-continuation.md) · [← apply、let 与 lazy：谁返回谁，谁保存结果](04-kotlin-functions.md) · [路线](../ROADMAP.md) · [Job：一个子任务失败，谁要陪它结束 →](06-job.md)
+[闭卷练习 05](../exercises/05-continuation.md) · ← [04 apply、let 与 lazy：谁返回谁，谁保存结果](04-kotlin-functions.md) · [内容目录](../CONTENTS.md) · [36 Java 反射与 Kotlin 字节码：泛型去哪了](36-jvm-abi.md) →

@@ -1,6 +1,6 @@
 # 17 · Retry、重定向与 HTTP 缓存：一次调用的多条路
 
-[← Interceptor：为什么请求与响应的日志是反序](16-interceptors.md) · [路线](../ROADMAP.md) · [连接池与 ResponseBody：谁让连接回到可用状态 →](18-connection.md)
+← [16 Interceptor：为什么请求与响应的日志是反序](16-interceptors.md) · [内容目录](../CONTENTS.md) · [18 连接池与 ResponseBody：谁让连接回到可用状态](18-connection.md) →
 
 > **本课目标**：手推 302、缓存直返、条件请求 304 和重放限制。在仓库根目录运行 `python3 tools/study.py show 17` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -12,6 +12,19 @@
 RetryAndFollowUp.intercept → 下游 proceed → IOException 时判断 recover，正常响应时判断 followUpRequest
 CacheInterceptor.intercept → CacheStrategy.Factory.compute → 直接用缓存、发请求或无法满足
 条件请求 → 网络 304 → 合并元数据并保留缓存实体 → 返回上层；重定向则外层可能再次入链
+```
+
+```mermaid
+sequenceDiagram
+    participant A as 重试层
+    participant B as 缓存层
+    participant C as 本地缓存
+    participant D as 服务器
+    A->>B: 发起本轮
+    B->>C: 查找可用表示
+    B->>D: 过期时带 ETag 验证
+    D-->>B: 304 无新实体
+    B-->>A: 旧正文与合并后的元数据
 ```
 
 ## 对着源码推演
@@ -93,4 +106,4 @@ CacheStrategy 将决策结果交给执行者，Retry 层像控制循环。分层
 - **重定向与异常恢复**：关闭 retryOnConnectionFailure 不等于同时禁用所有重定向。
 - **验证（需受控 HTTP 服务）**：先完整读取并关闭可缓存的 200，再让同 URL 过期，服务端按 ETag 回 304。对比最终 code、两份来源 code 和服务端计数，不对来源对象二次读 body。
 
-[闭卷练习 17](../exercises/17-retry-cache.md) · [← Interceptor：为什么请求与响应的日志是反序](16-interceptors.md) · [路线](../ROADMAP.md) · [连接池与 ResponseBody：谁让连接回到可用状态 →](18-connection.md)
+[闭卷练习 17](../exercises/17-retry-cache.md) · ← [16 Interceptor：为什么请求与响应的日志是反序](16-interceptors.md) · [内容目录](../CONTENTS.md) · [18 连接池与 ResponseBody：谁让连接回到可用状态](18-connection.md) →

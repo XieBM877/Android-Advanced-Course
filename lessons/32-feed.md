@@ -1,6 +1,6 @@
 # 32 · 列表页：慢请求、旋转、重试与过期响应
 
-[← Hilt 与 AndroidX：Factory 在哪里接手创建](31-hilt.md) · [路线](../ROADMAP.md) · [回到路线 →](../ROADMAP.md)
+← [63 Car App 与 TV：为什么触摸页面不能照搬](63-car-tv.md) · [内容目录](../CONTENTS.md) · [64 资深实战：为跨进程离线搜索做架构评审](64-senior.md) →
 
 > **本课目标**：合并 07、15、18、19、20、25、30，设计验证矩阵。在仓库根目录运行 `python3 tools/study.py show 32` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -13,6 +13,20 @@ UI：输入变化 → owner 范围内的 ViewModel 生成 (query, revision) → 
 网络：Dispatcher ⇢ 拦截器链 → 回调内读取并关闭 body ⇢ 恢复可取消协程
 写入：同一事务核对 revision 与查询分区 → 仅当前结果提交 → Room 失效 → 查询 Flow
 展示：当前查询的状态流 ⇢ STARTED 收集 → View bind 或 Compose State 读取 → 布局或绘制
+```
+
+```mermaid
+sequenceDiagram
+    participant A as 页面
+    participant B as 协调器
+    participant C as 网络
+    participant D as 数据库
+    A->>B: 登记 A 版本 41
+    A->>B: 登记 B 版本 42
+    C->>D: 经仓库提交 B 版本 42
+    D-->>A: 当前查询渲染 B
+    C->>D: A 版本 41 迟到
+    D->>D: 事务内拒绝过期结果
 ```
 
 ## 对着源码推演
@@ -140,4 +154,4 @@ Repository 统一数据入口，Adapter 桥接回调，Observer 传递快照，T
 - **重试与新意图**：区分同一业务操作重试的幂等 ID 与显示请求的新版本号，不要每次传输重试都生成新的订单身份。
 - **验证矩阵**：[JVM 实验](../labs/README.md)用本地拦截器验证这段桥接的成功、HTTP 错误、I/O 失败和取消，并用串行模型核对乱序提交。实际应用还需分别测试旋转、停止后返回、离线重试、读取异常、进程恢复、同 query 连续刷新。记录 `screenId/revision`、线程、入库是否接受、活跃 owner 数，不记录原始搜索词或令牌。
 
-[闭卷练习 32](../exercises/32-feed.md) · [← Hilt 与 AndroidX：Factory 在哪里接手创建](31-hilt.md) · [路线](../ROADMAP.md) · [回到路线 →](../ROADMAP.md)
+[闭卷练习 32](../exercises/32-feed.md) · ← [63 Car App 与 TV：为什么触摸页面不能照搬](63-car-tv.md) · [内容目录](../CONTENTS.md) · [64 资深实战：为跨进程离线搜索做架构评审](64-senior.md) →

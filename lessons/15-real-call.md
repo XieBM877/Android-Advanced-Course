@@ -1,6 +1,6 @@
 # 15 · RealCall 与 Dispatcher：第六个请求去哪了
 
-[← Service、BroadcastReceiver、ContentProvider：谁在主线程](14-components.md) · [路线](../ROADMAP.md) · [Interceptor：为什么请求与响应的日志是反序 →](16-interceptors.md)
+← [45 InputDispatcher、ANR 与 SurfaceFlinger：三个时钟](45-input-anr.md) · [内容目录](../CONTENTS.md) · [16 Interceptor：为什么请求与响应的日志是反序](16-interceptors.md) →
 
 > **本课目标**：把 03 的线程池和 OkHttp 自己的准入名额分开。在仓库根目录运行 `python3 tools/study.py show 15` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -14,7 +14,24 @@
 默认执行器 worker：AsyncCall.run → 拦截器链 → onResponse 或 onFailure → finally finished → 再晋升
 ```
 
+```mermaid
+sequenceDiagram
+    participant A as 调用者
+    participant B as Dispatcher
+    participant C as 等待队列
+    participant D as 旧回调
+    participant E as 执行器
+    participant F as 业务回调
+    A->>B: enqueue 第六个同主机调用
+    B->>C: 该主机已满先排队
+    D-->>B: finally 归还名额
+    B->>E: 晋升符合条件的调用
+    E->>F: 链返回后通知
+```
+
 ## 对着源码推演
+
+如果业务入口是 Retrofit，这里已经在下游。先读完 15–18 课，再回 [46 · Retrofit 代理](46-retrofit.md)、[47 · 工厂与响应](47-retrofit-call.md)、[48 · suspend](48-retrofit-suspend.md)。第 50 课另用 5.x 对照连接规划，不把不同版本的内部类拼成一条栈。
 
 **源码 · okhttp:4.10.0**　`ok!okhttp3/internal/connection/RealCall.kt:147-157`
 
@@ -107,4 +124,4 @@ RealCall 是一次性 Command，Dispatcher 是准入协调者，Callback 是完�
 - **running 与正在传字节**：已晋升、等待 executor 或正在回调都有可能算 running，计数还包含独立登记的同步调用。
 - **验证**：用 JVM 实验的无网络短路拦截器设置单 host 上限 1，闸门卡住第一个，数第二个是否在 queued。不要用外网延迟做断言。
 
-[闭卷练习 15](../exercises/15-real-call.md) · [← Service、BroadcastReceiver、ContentProvider：谁在主线程](14-components.md) · [路线](../ROADMAP.md) · [Interceptor：为什么请求与响应的日志是反序 →](16-interceptors.md)
+[闭卷练习 15](../exercises/15-real-call.md) · ← [45 InputDispatcher、ANR 与 SurfaceFlinger：三个时钟](45-input-anr.md) · [内容目录](../CONTENTS.md) · [16 Interceptor：为什么请求与响应的日志是反序](16-interceptors.md) →

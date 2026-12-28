@@ -1,6 +1,6 @@
 # 02 · ThreadLocal：同一个 key，为什么读到别人的请求
 
-[← HashMap：原来的 key 为什么找不到了](01-hash-map.md) · [路线](../ROADMAP.md) · [ThreadPoolExecutor：排队、拒绝与消失的异常 →](03-executor.md)
+← [34 ConcurrentHashMap 扩容与计算：迁移时读者去哪找](34-chm-transfer.md) · [内容目录](../CONTENTS.md) · [03 ThreadPoolExecutor：排队、拒绝与消失的异常](03-executor.md) →
 
 > **本课目标**：画出 Thread 到 value 的强弱引用图，解释线程复用。在仓库根目录运行 `python3 tools/study.py show 02` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -12,6 +12,19 @@
 任务 A 所在线程 T：local.set → getMap(T) → T.threadLocals 存入 (local, A)
 同一 T 执行 B：local.get → map.getEntry(this) → 命中旧值，未命中才初始化
 Android：Looper.prepare → sThreadLocal.set；Looper.myLooper → sThreadLocal.get
+```
+
+```mermaid
+sequenceDiagram
+    participant A as 任务甲
+    participant B as 线程T
+    participant C as 局部表
+    participant D as 任务乙
+    A->>B: 设置请求 A
+    B->>C: 按 local 身份写入 A
+    D->>B: 复用相同 worker
+    B->>C: 用相同 local 查询
+    C-->>D: 漏清理时仍得到 A
 ```
 
 ## 对着源码推演
@@ -107,4 +120,4 @@ private static void prepare(boolean quitAllowed) {
 - **线程结束不等于任务结束**：固定池 worker 可能执行几千个任务；Looper 也不由每条消息单独创建。
 - **验证**：用单 worker 顺序提交 A、B，先 `get()` 等待 A，再执行 B。比较 `finally` 有无 remove，记录线程名。换成双 worker 后，若两次不是同一线程，不能用该次结果证明已修复。
 
-[闭卷练习 02](../exercises/02-thread-local.md) · [← HashMap：原来的 key 为什么找不到了](01-hash-map.md) · [路线](../ROADMAP.md) · [ThreadPoolExecutor：排队、拒绝与消失的异常 →](03-executor.md)
+[闭卷练习 02](../exercises/02-thread-local.md) · ← [34 ConcurrentHashMap 扩容与计算：迁移时读者去哪找](34-chm-transfer.md) · [内容目录](../CONTENTS.md) · [03 ThreadPoolExecutor：排队、拒绝与消失的异常](03-executor.md) →

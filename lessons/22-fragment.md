@@ -1,6 +1,6 @@
 # 22 · Fragment 与 Activity Result：页面还在，View 怎么没了
 
-[← LiveData：连续 postValue 为什么少通知一次](21-live-data.md) · [路线](../ROADMAP.md) · [Navigation：同一目的地为何有两个 ViewModel →](23-navigation.md)
+← [21 LiveData：连续 postValue 为什么少通知一次](21-live-data.md) · [内容目录](../CONTENTS.md) · [23 Navigation：同一目的地为何有两个 ViewModel](23-navigation.md) →
 
 > **本课目标**：拆分两个 owner，定位结果交付和清理点。在仓库根目录运行 `python3 tools/study.py show 22` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -12,6 +12,21 @@
 FragmentStateManager.destroyFragmentView → Fragment.performDestroyView → View owner ON_DESTROY → onDestroyView → 清框架引用
 Activity Result 生命周期注册：register → ON_START 安装 callback → launch → dispatchResult → doDispatch
 若暂时无可交付 callback：保存待交付结果 → 下次 ON_START 消费；ON_DESTROY 注销
+```
+
+```mermaid
+sequenceDiagram
+    participant A as Fragment
+    participant B as 旧View
+    participant C as 系统
+    participant D as 结果注册表
+    participant E as 新View
+    A->>B: 建立第一轮观察
+    A->>B: 销毁 View owner 并清引用
+    C->>D: 暂存返回内容
+    A->>E: 建立第二轮观察
+    D-->>A: START 时交付
+    A->>E: 按当前状态渲染
 ```
 
 ## 对着源码推演
@@ -102,4 +117,4 @@ if (callbackAndContract?.callback != null && launchedKeys.contains(key)) {
 - **STOP 与注销**：暂时移除 callback 和最终 unregister 不同，待交付也不是无限事件队列。
 - **验证（设备）**：同时记录 Fragment、View owner、binding 的身份。导航往返两次并从外部选择器取消一次，检查每轮只有一个 UI 观察者。
 
-[闭卷练习 22](../exercises/22-fragment.md) · [← LiveData：连续 postValue 为什么少通知一次](21-live-data.md) · [路线](../ROADMAP.md) · [Navigation：同一目的地为何有两个 ViewModel →](23-navigation.md)
+[闭卷练习 22](../exercises/22-fragment.md) · ← [21 LiveData：连续 postValue 为什么少通知一次](21-live-data.md) · [内容目录](../CONTENTS.md) · [23 Navigation：同一目的地为何有两个 ViewModel](23-navigation.md) →

@@ -69,9 +69,41 @@ public final class JavaLab {
         }
     }
 
+    private static void concurrentUpdates() throws Exception {
+        var map = new ConcurrentHashMap<String, Integer>();
+        var barrier = new CyclicBarrier(2);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            Callable<Void> increment = () -> {
+                int old = map.getOrDefault("broken", 0);
+                barrier.await(5, TimeUnit.SECONDS); // Force both readers to see zero.
+                map.put("broken", old + 1);
+                map.merge("atomic", 1, Integer::sum);
+                return null;
+            };
+            var first = pool.submit(increment);
+            var second = pool.submit(increment);
+            first.get(); second.get();
+            check(map.get("broken") == 1 && map.get("atomic") == 2);
+            System.out.println("33 OK  ConcurrentHashMap: " + map);
+            try {
+                map.computeIfAbsent("retry", key -> { throw new IllegalArgumentException(); });
+                throw new AssertionError("exception lost");
+            } catch (IllegalArgumentException expected) {
+                check(!map.containsKey("retry"));
+            }
+            check(map.computeIfAbsent("retry", key -> 7) == 7);
+            check(!map.remove("retry", 6));
+            System.out.println("34 OK  失败未占位，重新计算成功，旧版本清理被拒");
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         mutableKey();
         reusedThread();
         admission();
+        concurrentUpdates();
     }
 }

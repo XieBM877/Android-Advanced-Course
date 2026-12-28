@@ -1,6 +1,6 @@
 # 31 · Hilt 与 AndroidX：Factory 在哪里接手创建
 
-[← Compose：LaunchedEffect 为什么又发请求](30-compose-effects.md) · [路线](../ROADMAP.md) · [列表页：慢请求、旋转、重试与过期响应 →](32-feed.md)
+← [30 Compose：LaunchedEffect 为什么又发请求](30-compose-effects.md) · [内容目录](../CONTENTS.md) · [54 Compose 编译边界、Layout 与 Lazy 列表](54-compose-layout.md) →
 
 > **本课目标**：区分 Dagger 组件作用域和 ViewModelStore 身份。在仓库根目录运行 `python3 tools/study.py show 31` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -12,6 +12,20 @@
 AndroidX：ViewModelProvider → store[key] → 兼容实例命中直接复用
 未命中且安装了 Hilt Factory：HiltViewModelFactory.create → 查类型表 → Hilt 路径或 delegateFactory
 普通 Hilt 创建：CreationExtras → SavedStateHandle → ViewModelComponent → provider.get → 返回给 AndroidX 入库
+```
+
+```mermaid
+sequenceDiagram
+    participant A as 页面
+    participant B as Provider
+    participant C as Store
+    participant D as Hilt工厂
+    participant E as 组件
+    A->>B: 请求 ViewModel
+    B->>C: 先检查缓存
+    B->>D: 未命中时创建
+    D->>E: 按类型选择 Provider
+    E-->>B: 构造后存入 store
 ```
 
 ## 对着源码推演
@@ -95,4 +109,4 @@ Factory、委托和 Provider 多绑定把类型分发与对象创建分开。DI 
 - **Hilt 与 AndroidX**：本课读 `com.google.dagger:hilt-android` 的 Factory，AndroidX 负责 ViewModel 契约；不是对所有 Hilt 扩展库的逐行解读。
 - **验证（需要配置 Hilt 的工程）**：记录 owner、VM、注入依赖身份和 Factory 命中路径。比较旋转、两个详情 entry、退出重进，核对生成绑定与实际 scope。
 
-[闭卷练习 31](../exercises/31-hilt.md) · [← Compose：LaunchedEffect 为什么又发请求](30-compose-effects.md) · [路线](../ROADMAP.md) · [列表页：慢请求、旋转、重试与过期响应 →](32-feed.md)
+[闭卷练习 31](../exercises/31-hilt.md) · ← [30 Compose：LaunchedEffect 为什么又发请求](30-compose-effects.md) · [内容目录](../CONTENTS.md) · [54 Compose 编译边界、Layout 与 Lazy 列表](54-compose-layout.md) →

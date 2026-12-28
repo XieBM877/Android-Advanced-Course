@@ -1,6 +1,6 @@
 # 01 · HashMap：原来的 key 为什么找不到了
 
-[← 开始前](../README.md) · [路线](../ROADMAP.md) · [ThreadLocal：同一个 key，为什么读到别人的请求 →](02-thread-local.md)
+[← 开始](../README.md) · [内容目录](../CONTENTS.md) · [33 ConcurrentHashMap 读写：为什么空桶 CAS，非空桶还要锁](33-chm.md) →
 
 > **本课目标**：先从集合入手，能手算桶号、说明 equals 和 hashCode 契约。在仓库根目录运行 `python3 tools/study.py show 01` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -13,7 +13,23 @@
 同一线程稍后：get → getNode → 重新算 hash → 定位桶 → 比 hash → 比引用或 equals
 ```
 
+```mermaid
+sequenceDiagram
+    participant A as 调用者
+    participant B as HashMap
+    participant C as 桶
+    participant D as 键对象
+    A->>B: put 保存旧 hash
+    B->>C: 按掩码选位置
+    A->>D: 修改参与 hash 的字段
+    A->>B: get 重新计算
+    B->>C: 先比完整 hash 再比 equals
+    C-->>A: 即使同一引用也可能未命中
+```
+
 ## 对着源码推演
+
+读完直接接 [33 · ConcurrentHashMap 读写](33-chm.md) 和 [34 · 协作扩容](34-chm-transfer.md)。先保留一个问题：把这个表换成并发容器，可以修好可变 key 吗？再对照两个实现的查找条件。
 
 ### 1. 同一个对象为什么能算出两条路径？
 
@@ -94,4 +110,4 @@ Java 里 `==` 比对象引用，Kotlin 的 `==` 做 null 安全的结构比较�
 - **没找到与存了 null**：`get` 都可能返回 null，配合 `containsKey` 判断；它也要重新走查找路径。
 - **验证**：运行 [JVM 实验](../labs/README.md)。再把 17 改成 2，对比同桶不同 hash 和不同桶。调试时看 `size`、节点保存的 hash、查询 hash，而不只看 `toString()`。
 
-[闭卷练习 01](../exercises/01-hash-map.md) · [← 开始前](../README.md) · [路线](../ROADMAP.md) · [ThreadLocal：同一个 key，为什么读到别人的请求 →](02-thread-local.md)
+[闭卷练习 01](../exercises/01-hash-map.md) · [← 开始](../README.md) · [内容目录](../CONTENTS.md) · [33 ConcurrentHashMap 读写：为什么空桶 CAS，非空桶还要锁](33-chm.md) →

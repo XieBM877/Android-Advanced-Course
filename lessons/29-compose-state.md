@@ -1,6 +1,6 @@
 # 29 · Compose：改了数据为什么没有重组
 
-[← WorkManager：持久任务为何不是定时器](28-work.md) · [路线](../ROADMAP.md) · [Compose：LaunchedEffect 为什么又发请求 →](30-compose-effects.md)
+← [58 WorkManager 链：依赖失败、约束与重复执行](58-work-chain.md) · [内容目录](../CONTENTS.md) · [30 Compose：LaunchedEffect 为什么又发请求](30-compose-effects.md) →
 
 > **本课目标**：读快照策略、读取依赖与重组调度。在仓库根目录运行 `python3 tools/study.py show 29` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -12,6 +12,20 @@
 组合时：读取 State.value → Snapshot 读取观察 → Composition.recordReadOf → 关联当前 RecomposeScope
 写入：SnapshotMutableStateImpl.value= → policy.equivalent → 写入状态记录 → 快照变更可见并通知
 组合读者：记录依赖变更 → 作用域失效 → Recomposer.performRecompose → 需要时 applyChanges
+```
+
+```mermaid
+sequenceDiagram
+    participant A as 组合
+    participant B as 状态
+    participant C as 依赖表
+    participant D as 写者
+    participant E as 重组器
+    A->>B: 读取快照值
+    A->>C: 记录读取范围
+    D->>B: 写入非等价值
+    B->>E: 通知依赖变化
+    E->>A: 重新计算并按需应用
 ```
 
 ## 对着源码推演
@@ -100,4 +114,4 @@ private fun invalidateScopeOfLocked(value: Any) {
 - **重组与重绘**：组合、布局、绘制是不同阶段；观察到屏幕变化也可能是别的状态触发顺便读到了旧修改。
 - **验证（设备）**：在成功组合后的 SideEffect 记录次数，对比普通可变列表、不可变替换和 SnapshotStateList。保持其他输入稳定，避免用日志状态本身触发新重组。
 
-[闭卷练习 29](../exercises/29-compose-state.md) · [← WorkManager：持久任务为何不是定时器](28-work.md) · [路线](../ROADMAP.md) · [Compose：LaunchedEffect 为什么又发请求 →](30-compose-effects.md)
+[闭卷练习 29](../exercises/29-compose-state.md) · ← [58 WorkManager 链：依赖失败、约束与重复执行](58-work-chain.md) · [内容目录](../CONTENTS.md) · [30 Compose：LaunchedEffect 为什么又发请求](30-compose-effects.md) →

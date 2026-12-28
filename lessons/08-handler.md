@@ -1,6 +1,6 @@
 # 08 · Handler：post 到底把什么交给了谁
 
-[← Flow 与 StateFlow：为什么 UI 跳过了中间值](07-state-flow.md) · [路线](../ROADMAP.md) · [MessageQueue 与 Choreographer：到点为何还不跑 →](09-message-queue.md)
+← [38 withContext 与 Main.immediate：在哪个栈恢复](38-dispatcher.md) · [内容目录](../CONTENTS.md) · [09 MessageQueue 与 Choreographer：到点为何还不跑](09-message-queue.md) →
 
 > **本课目标**：把 02 的线程局部变量接到真实主线程消息循环。在仓库根目录运行 `python3 tools/study.py show 08` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -14,7 +14,24 @@
 主线程：msg.target.dispatchMessage → Runnable.run 或 Callback.handleMessage 或 Handler.handleMessage
 ```
 
+```mermaid
+sequenceDiagram
+    participant A as 发送线程
+    participant B as Handler
+    participant C as MessageQueue
+    participant D as Looper
+    participant E as Runnable
+    A->>B: post 传入 Runnable
+    B->>C: 设置 callback 与 target 后入队
+    D->>C: next 取可交付消息
+    C-->>D: 返回 Message
+    D->>B: dispatchMessage
+    B->>E: 在目标线程 run
+```
+
 ## 对着源码推演
+
+本课先把 Java 入口读通。继续按 [09 · SDK 35 候选筛选](09-message-queue.md) → [39 · JNI、epoll 与 Linux](39-native-poll.md) → [40 · Android 17 DeliQueue](40-deliqueue.md) → [41 · 防丢唤醒](41-wake-race.md) 下钻。**调用 Handler 的方式相同，不意味着 MessageQueue 内部结构相同。**
 
 ### 1. 先找到真正过队列的东西
 
@@ -123,4 +140,4 @@ Message 携带命令，Looper 像事件循环，Handler 是分发点。回调与
 - **死循环与 ANR**：空闲阻塞是正常现象；关键是有工作时能否按要求响应，不能只看栈顶 `nativePollOnce`。
 - **验证（设备）**：分别断在 post、enqueueMessage、loopOnce 的 dispatch 行和业务 run。记线程、`msg.target` 与 `msg.callback`，再用普通消息比较。避免暂停主线程过久导致人为超时。
 
-[闭卷练习 08](../exercises/08-handler.md) · [← Flow 与 StateFlow：为什么 UI 跳过了中间值](07-state-flow.md) · [路线](../ROADMAP.md) · [MessageQueue 与 Choreographer：到点为何还不跑 →](09-message-queue.md)
+[闭卷练习 08](../exercises/08-handler.md) · ← [38 withContext 与 Main.immediate：在哪个栈恢复](38-dispatcher.md) · [内容目录](../CONTENTS.md) · [09 MessageQueue 与 Choreographer：到点为何还不跑](09-message-queue.md) →

@@ -1,6 +1,6 @@
 # 21 · LiveData：连续 postValue 为什么少通知一次
 
-[← ViewModel 与 SavedStateHandle：旋转和杀进程差在哪](20-view-model.md) · [路线](../ROADMAP.md) · [Fragment 与 Activity Result：页面还在，View 怎么没了 →](22-fragment.md)
+← [20 ViewModel 与 SavedStateHandle：旋转和杀进程差在哪](20-view-model.md) · [内容目录](../CONTENTS.md) · [22 Fragment 与 Activity Result：页面还在，View 怎么没了](22-fragment.md) →
 
 > **本课目标**：手推待发槽、版本号、活跃门槛和重入。在仓库根目录运行 `python3 tools/study.py show 21` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -12,6 +12,20 @@
 任意发送线程：postValue → 锁内更新 mPendingData → 首次安排 mPostValueRunnable
 主线程：Runnable 取槽并重置 → setValue → mVersion++ → dispatchingValue → considerNotify → onChanged
 生命周期：活跃状态变化 → 对该 observer 重新检查最新版本
+```
+
+```mermaid
+sequenceDiagram
+    participant A as 后台线程
+    participant B as 待发槽
+    participant C as 主线程
+    participant D as LiveData
+    participant E as 活跃观察者
+    A->>B: 写 A 并投递一次
+    A->>B: 主线程取走前用 B 覆盖
+    C->>B: 取 B 后清空
+    C->>D: setValue 并增加版本
+    D->>E: 按版本通知
 ```
 
 ## 对着源码推演
@@ -95,4 +109,4 @@ observer.mObserver.onChanged((T) mData);
 - **同步写与异步投递**：主线程调用 postValue 仍走投递，不能当 setValue 的无条件同义词。
 - **验证**：在真实主线程一次回调中先 post A 再 set B，记录 O1、O2 和 Runnable 次序；会把任务立即执行的测试 executor 可能改变现象。
 
-[闭卷练习 21](../exercises/21-live-data.md) · [← ViewModel 与 SavedStateHandle：旋转和杀进程差在哪](20-view-model.md) · [路线](../ROADMAP.md) · [Fragment 与 Activity Result：页面还在，View 怎么没了 →](22-fragment.md)
+[闭卷练习 21](../exercises/21-live-data.md) · ← [20 ViewModel 与 SavedStateHandle：旋转和杀进程差在哪](20-view-model.md) · [内容目录](../CONTENTS.md) · [22 Fragment 与 Activity Result：页面还在，View 怎么没了](22-fragment.md) →

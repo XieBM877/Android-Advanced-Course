@@ -1,6 +1,6 @@
 # 07 · Flow 与 StateFlow：为什么 UI 跳过了中间值
 
-[← Job：一个子任务失败，谁要陪它结束](06-job.md) · [路线](../ROADMAP.md) · [Handler：post 到底把什么交给了谁 →](08-handler.md)
+← [06 Job：一个子任务失败，谁要陪它结束](06-job.md) · [内容目录](../CONTENTS.md) · [37 Channel 与 SharedFlow：发成功怎么还能丢](37-channel.md) →
 
 > **本课目标**：区分冷流执行、相等合并、慢订阅者与事件。在仓库根目录运行 `python3 tools/study.py show 07` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -12,6 +12,18 @@
 冷流：flow { ... } → SafeFlow → 每次 collect → collectSafely → 执行 block
 热状态：MutableStateFlow.value= → updateState → 唤醒订阅槽
 每个 collector：读当前值 → 检查取消 → 与上次值比较 → emit 或等待
+```
+
+```mermaid
+sequenceDiagram
+    participant A as 生产者
+    participant B as 状态槽
+    participant C as 订阅者
+    A->>B: 写入 B
+    B->>C: 标记有更新
+    A->>B: 订阅者恢复前再写 C
+    C->>B: 真正运行时读取最新快照
+    B-->>C: 只见 C 不一定见 B
 ```
 
 ## 对着源码推演
@@ -101,4 +113,4 @@ Java 的 `volatile` 读写也不能让两个 `read + 1 + write` 原子化。Kotl
 - **collectLatest 与状态合并**：前者取消上个处理块，后者可能根本没交付中间值。
 - **验证**：运行实验，让订阅者处理 A 时挂起，按 B、A、C 写入后再释放。分开记录写端和读端，别用 sleep 猜执行顺序。
 
-[闭卷练习 07](../exercises/07-state-flow.md) · [← Job：一个子任务失败，谁要陪它结束](06-job.md) · [路线](../ROADMAP.md) · [Handler：post 到底把什么交给了谁 →](08-handler.md)
+[闭卷练习 07](../exercises/07-state-flow.md) · ← [06 Job：一个子任务失败，谁要陪它结束](06-job.md) · [内容目录](../CONTENTS.md) · [37 Channel 与 SharedFlow：发成功怎么还能丢](37-channel.md) →

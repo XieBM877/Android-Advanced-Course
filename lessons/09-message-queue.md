@@ -1,6 +1,6 @@
 # 09 · MessageQueue 与 Choreographer：到点为何还不跑
 
-[← Handler：post 到底把什么交给了谁](08-handler.md) · [路线](../ROADMAP.md) · [Binder：看似普通的方法调用在哪里换了进程 →](10-binder.md)
+← [08 Handler：post 到底把什么交给了谁](08-handler.md) · [内容目录](../CONTENTS.md) · [39 nativePollOnce 到 Linux：主线程睡在哪，谁把它叫醒](39-native-poll.md) →
 
 > **本课目标**：手推同步屏障、异步消息、帧调度的先后顺序。在仓库根目录运行 `python3 tools/study.py show 09` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -14,7 +14,23 @@ VSYNC 路径：FrameDisplayEventReceiver.onVsync → 异步 Message ⇢ MessageQ
 帧内：input → animation → insets animation → traversal → commit；doTraversal 移除屏障
 ```
 
+```mermaid
+sequenceDiagram
+    participant A as ViewRootImpl
+    participant B as 队列
+    participant C as Choreographer
+    participant D as Looper
+    A->>B: 插入同步屏障
+    A->>C: 预约 traversal
+    C->>B: 帧信号置异步
+    B-->>D: 选择已到期的异步消息
+    D->>C: doFrame
+    C->>A: doTraversal 移除屏障
+```
+
 ## 对着源码推演
+
+本课的链表是 API 35 对照路径。不要把 `mMessages` 视为所有 Android 版本的真实队头。对照 [DeliQueue 双堆实现](40-deliqueue.md) 时，把“有资格”和“已到点”两个条件保留下来，再观察它们从遍历变成了什么。
 
 **源码 · Android SDK Sources · API 35 rev 1**　`a!android/view/ViewRootImpl.java:2818-2823`
 
@@ -92,4 +108,4 @@ void doTraversal() {
 - **同步屏障与互斥锁**：前者筛选消息，不保护共享数据；无候选时可能继续等待唤醒。
 - **验证（设备）**：对照 Perfetto 的主线程帧段与 Choreographer 回调，记 `mTraversalScheduled`、token 和执行栈。不要在应用里调用隐藏屏障 API；断点本身会破坏时序。
 
-[闭卷练习 09](../exercises/09-message-queue.md) · [← Handler：post 到底把什么交给了谁](08-handler.md) · [路线](../ROADMAP.md) · [Binder：看似普通的方法调用在哪里换了进程 →](10-binder.md)
+[闭卷练习 09](../exercises/09-message-queue.md) · ← [08 Handler：post 到底把什么交给了谁](08-handler.md) · [内容目录](../CONTENTS.md) · [39 nativePollOnce 到 Linux：主线程睡在哪，谁把它叫醒](39-native-poll.md) →

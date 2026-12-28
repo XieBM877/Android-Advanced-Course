@@ -1,6 +1,6 @@
 # 18 · 连接池与 ResponseBody：谁让连接回到可用状态
 
-[← Retry、重定向与 HTTP 缓存：一次调用的多条路](17-retry-cache.md) · [路线](../ROADMAP.md) · [LifecycleRegistry 与 repeatOnLifecycle：何时重新收集 →](19-lifecycle.md)
+← [17 Retry、重定向与 HTTP 缓存：一次调用的多条路](17-retry-cache.md) · [内容目录](../CONTENTS.md) · [46 Retrofit 动态代理：接口如何变成可执行方法](46-retrofit.md) →
 
 > **本课目标**：区分 Call、Exchange、Connection、流与关闭责任。在仓库根目录运行 `python3 tools/study.py show 18` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -12,6 +12,20 @@
 查找：ExchangeFinder → RealConnectionPool.callAcquirePooledConnection → isEligible → 绑定到 Call
 使用：CallServerInterceptor → ResponseBody → 读取 EOF 或关闭 → Exchange 通知 messageDone
 收尾：messageDone 与 noMoreExchanges 汇合 → callDone → 释放 Call 持有关系 → 空闲策略选择保留或关闭
+```
+
+```mermaid
+sequenceDiagram
+    participant A as 调用
+    participant B as 连接池
+    participant C as 响应体
+    participant D as 业务方
+    A->>B: 找合适连接
+    B-->>A: 绑定可用连接
+    A->>C: 交付可读取流
+    D->>C: 读取并关闭
+    C-->>A: 通知流结束
+    A->>B: 不再交换时解除占用
 ```
 
 ## 对着源码推演
@@ -105,4 +119,4 @@ Java 用 `try (Response r = call.execute()) { ... }`。提前关闭不一定能�
 - **断开与归还**：关闭 response 可能让连接继续复用，也可能促使其淘汰，不是必发 TCP 断开。
 - **验证（需网络测试环境）**：固定协议和主机，监听 connectionAcquired、responseBodyEnd、connectionReleased、callEnd。比较完整读取和提前关闭，记录连接身份，不能仅凭耗时猜复用。
 
-[闭卷练习 18](../exercises/18-connection.md) · [← Retry、重定向与 HTTP 缓存：一次调用的多条路](17-retry-cache.md) · [路线](../ROADMAP.md) · [LifecycleRegistry 与 repeatOnLifecycle：何时重新收集 →](19-lifecycle.md)
+[闭卷练习 18](../exercises/18-connection.md) · ← [17 Retry、重定向与 HTTP 缓存：一次调用的多条路](17-retry-cache.md) · [内容目录](../CONTENTS.md) · [46 Retrofit 动态代理：接口如何变成可执行方法](46-retrofit.md) →

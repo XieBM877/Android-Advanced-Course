@@ -2,22 +2,22 @@
 
 假设你维护一个搜索页：输入 A 后立刻改搜 B，旋转屏幕，B 先到，A 最后到。为什么界面会显示旧数据？为什么返回页面又发了一次请求？这套课的终点是能沿着线程、请求、数据库和页面生命周期，找到**第一处允许错误发生的代码**。
 
-**直接开始**：[第 01 课 · 为什么同一个 key 也找不到](lessons/01-hash-map.md) → [独立练习](exercises/01-hash-map.md) → [完成后对照解析](answers/01-hash-map.md)。想先看 Android 的代表课，可以从 [第 08 课 · Handler.post](lessons/08-handler.md) 切入。
+**[打开完整内容目录](CONTENTS.md)** · [学习计划与阶段验收](ROADMAP.md) · [源码地图](SOURCES.md) · [离线实验](labs/README.md)
 
-## 八周路线
+共 **64 课、192 道独立练习、289 段可核对源码**。每课有 Mermaid 时序图、文字调用链、源码导读、设计模式和六项原则、易错点与验证方法；题面和答案分别保存在 `exercises/`、`answers/`。先做题再从题面进入答案。
 
-共 32 份讲义、96 道练习，每课的题面和答案分别成文。完整的逐课链接、验收标准与后续专题见 [ROADMAP.md](ROADMAP.md)。每周四课是建议节奏，不是强制进度。
+## 从哪里开始
 
-| 周 | 入口 | 这周用白纸回答的问题 |
-|---|---|---|
-| 1 | [01–04 · Java 与 Kotlin 基础](lessons/01-hash-map.md) | key、线程和延迟属性各把值放在哪？ |
-| 2 | [05–08 · 协程与消息](lessons/05-continuation.md) | 挂起、取消、切线程、进队列有什么区别？ |
-| 3 | [09–12 · Framework](lessons/09-message-queue.md) | 从进程绑定到 Activity，谁安排了下一帧？ |
-| 4 | [13–16 · UI 到网络](lessons/13-touch.md) | 一次触摸如何被取消，一次请求如何被拦截？ |
-| 5 | [17–20 · 缓存与生命周期](lessons/17-retry-cache.md) | 哪些资源可以复用，谁负责最后释放？ |
-| 6 | [21–24 · 页面与列表](lessons/21-live-data.md) | 观察者、View、返回栈和列表项的身份相同吗？ |
-| 7 | [25–28 · 数据与后台任务](lessons/25-room.md) | 谁保证写入顺序，重试为什么仍要考虑幂等？ |
-| 8 | [29–32 · Compose、Hilt 与综合排障](lessons/29-compose-state.md) | 怎样证明旧响应不会再覆盖新内容？ |
+课号是固定引用，不是阅读步数。第一轮 01–32 的链接全部保留，新增 33–64 按依赖插入。照目录或讲义的左右导航前进即可。建议每周四课，十六周走完，重点难题可多用一周做反例和复盘。
+
+| 你想解决的事 | 直接走这条线 |
+|---|---|
+| 从头学并发容器 | [01 HashMap](lessons/01-hash-map.md) → [33 CHM 读写](lessons/33-chm.md) → [34 协作扩容](lessons/34-chm-transfer.md) → [35 JMM 与 AQS](lessons/35-jmm-aqs.md) |
+| 理解挂起与线程 | [05 Continuation](lessons/05-continuation.md) → [36 JVM 字节码](lessons/36-jvm-abi.md) → [37 Channel](lessons/37-channel.md) → [38 调度与重入](lessons/38-dispatcher.md) |
+| 追一次主线程等待 | [08 Handler](lessons/08-handler.md) → [09 旧队列](lessons/09-message-queue.md) → [39 Linux](lessons/39-native-poll.md) → [40 DeliQueue](lessons/40-deliqueue.md) → [41 防丢唤醒](lessons/41-wake-race.md) |
+| 排查冷启动和 ANR | [42 Zygote 与 AMS](lessons/42-zygote.md) → [43 ATMS 与 WMS](lessons/43-atms.md) → [44 Binder 驱动](lessons/44-binder-driver.md) → [45 输入与呈现](lessons/45-input-anr.md) |
+| 追一个网络接口 | [15 OkHttp](lessons/15-real-call.md) → [46 动态代理](lessons/46-retrofit.md) → [47 两类工厂](lessons/47-retrofit-call.md) → [48 suspend](lessons/48-retrofit-suspend.md) → [50 连接竞速](lessons/50-okhttp5.md) |
+| 做架构与性能评审 | [32 乱序响应](lessons/32-feed.md) → [57 分页一致性](lessons/57-mediator.md) → [59 性能验收](lessons/59-benchmark.md) → [64 资深实战](lessons/64-senior.md) |
 
 ## 每课怎样读
 
@@ -28,9 +28,9 @@
 
 ## 证据与工具
 
-- [源码定位与版本](SOURCES.md)：固定版本，122 段连续短摘录，来自 61 个源文件。SDK 35 中的 Java/Framework、Kotlin stdlib 2.1.10、协程 1.10.2、OkHttp 4.10.0 和各自注明版本的 AndroidX，不是依赖升级建议。
+- [源码定位与版本](SOURCES.md)：固定版本，289 段连续短摘录，来自 132 个源文件。SDK 35 中的 Java/Framework、Kotlin stdlib 2.1.10、协程 1.10.2、AOSP Android 17 QPR2、Android Common Kernel 6.18、OkHttp 4.10.0/5.3.2、Retrofit 3.0.0 和各自注明版本的 AndroidX，不是依赖升级建议。
 - [六项设计原则与模式](DESIGN.md)：用一个搜索页演示如何评审，区分源码事实与改造建议。
-- [离线 JVM 实验](labs/README.md)：不搭 Android 工程也能验证 Java、Kotlin、协程以及 OkHttp 的部分行为。设备断点和系统时序是独立练习。
+- [离线实验](labs/README.md)：不用搭 Android 工程也能验证 Java、Kotlin、Retrofit 和 OkHttp 的部分行为，以及队列交错模型和 SQLite 回滚。设备断点和系统时序是独立练习。
 - [第 32 课 · 综合实战](lessons/32-feed.md)：把慢请求、进程与页面边界、响应关闭、数据库提交串起来。它是设计演练，不是已发布的 Android 应用。
 - [优化后的主提示词](agent.md) 与 [仓库入口约定](AGENTS.md)：后续可直接要求“按主提示词继续补读某个专题”，保留相同的出处、练习与验证规则。
 
@@ -39,6 +39,8 @@ python3 tools/study.py check         # 纯文档检查，无需 Android SDK
 python3 tools/study.py show 08 -C 8  # 读 Handler 原文件上下文，需要对应 SDK sources
 python3 tools/study.py verify        # 所有摘录与本地源码逐段核对
 python3 labs/run.py                  # 在临时目录编译并运行 JVM 实验
+python3 labs/queue_model.py          # 手推两种等待协议的交错
+python3 labs/feed_store.py           # 对临时 SQLite 库注入过期结果和中途失败
 ```
 
-**范围**：这是一套源码精读笔记，不需要构建整个 AOSP。Jetpack 首轮聚焦常用架构、数据、后台工作、传统 UI 与 Compose；专项设备库、完整系统服务端和 native 链路另列在路线末尾，不算已精读内容。
+**范围**：这是源码课程，不是 Android 应用。第 39–45 课下钻系统与 Linux 代表路径；第 51–63 课扩展 Jetpack、性能、相机、媒体与多设备 UI。时序图是阅读示意而非实测 trace。设备行为须在对应构建验证，尤其不能把任一分支里存在的实现当作所有 ROM 的默认值。

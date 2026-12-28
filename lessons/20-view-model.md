@@ -1,6 +1,6 @@
 # 20 · ViewModel 与 SavedStateHandle：旋转和杀进程差在哪
 
-[← LifecycleRegistry 与 repeatOnLifecycle：何时重新收集](19-lifecycle.md) · [路线](../ROADMAP.md) · [LiveData：连续 postValue 为什么少通知一次 →](21-live-data.md)
+← [19 LifecycleRegistry 与 repeatOnLifecycle：何时重新收集](19-lifecycle.md) · [内容目录](../CONTENTS.md) · [21 LiveData：连续 postValue 为什么少通知一次](21-live-data.md) →
 
 > **本课目标**：用 owner、store、key、恢复快照解释身份。在仓库根目录运行 `python3 tools/study.py show 20` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -12,6 +12,20 @@
 Activity：ensureViewModelStore → 取回 nonConfigurationInstances 的 store 或新建
 Provider.get → getViewModel → store[key] + 类型检查 → 命中返回，否则 Factory.create → put
 新建且需要保存状态时：CreationExtras → createSavedStateHandle → 按 key 取已恢复状态与默认参数
+```
+
+```mermaid
+sequenceDiagram
+    participant A as 页面
+    participant B as Provider
+    participant C as Store
+    participant D as Factory
+    participant E as 新页面
+    A->>B: 按 key 请求 ViewModel
+    B->>C: 查兼容实例
+    B->>D: 未命中才创建
+    D-->>C: 经 Provider 存入实例
+    E->>C: 配置变化可接管原 store
 ```
 
 ## 对着源码推演
@@ -99,4 +113,4 @@ Provider 配合 Factory 与按 owner 划分的对象仓库；SavedState 是重�
 - **SavedState 与数据库**：少量可恢复输入和长期可靠数据有不同成本、时机与容量。
 - **验证（设备）**：记录 PID、owner/VM 身份、handle 中的词。比较旋转与后台进程回收后从保留任务恢复；“不保留活动”不是杀进程实验。
 
-[闭卷练习 20](../exercises/20-view-model.md) · [← LifecycleRegistry 与 repeatOnLifecycle：何时重新收集](19-lifecycle.md) · [路线](../ROADMAP.md) · [LiveData：连续 postValue 为什么少通知一次 →](21-live-data.md)
+[闭卷练习 20](../exercises/20-view-model.md) · ← [19 LifecycleRegistry 与 repeatOnLifecycle：何时重新收集](19-lifecycle.md) · [内容目录](../CONTENTS.md) · [21 LiveData：连续 postValue 为什么少通知一次](21-live-data.md) →

@@ -1,6 +1,6 @@
 # 14 · Service、BroadcastReceiver、ContentProvider：谁在主线程
 
-[← ViewGroup：孩子为什么收到 CANCEL](13-touch.md) · [路线](../ROADMAP.md) · [RealCall 与 Dispatcher：第六个请求去哪了 →](15-real-call.md)
+← [13 ViewGroup：孩子为什么收到 CANCEL](13-touch.md) · [内容目录](../CONTENTS.md) · [45 InputDispatcher、ANR 与 SurfaceFlinger：三个时钟](45-input-anr.md) →
 
 > **本课目标**：比较三种入口，定位阻塞与生命周期责任。在仓库根目录运行 `python3 tools/study.py show 14` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -12,6 +12,21 @@
 启动型 Service：主线程 H → handleCreateService → onCreate；后续 handleServiceArgs → onStartCommand
 清单 Receiver：主线程 H → handleReceiver → onReceive → 同步完成或移交 PendingResult
 Provider：安装时 attachInfo → onCreate；查询时 ContentResolver → 本地接口或 IPC → Transport.query → 实现 query
+```
+
+```mermaid
+sequenceDiagram
+    participant A as 系统
+    participant B as 主线程
+    participant C as Service
+    participant D as Receiver
+    participant E as 跨进程调用者
+    participant F as Provider
+    A->>B: Service 启动命令
+    B->>C: onStartCommand
+    A->>B: 清单广播
+    B->>D: onReceive
+    E->>F: 另一路 query 可从 Binder 线程进入
 ```
 
 ## 对着源码推演
@@ -82,4 +97,4 @@ Provider 的 `attachInfo` 在第 11 课安装阶段调用 `onCreate`。普通本
 - **goAsync 与持久工作**：前者仍有时间限制，不能保证跨进程重建继续；符合约束的延迟持久任务看第 28 课。
 - **验证（设备）**：只在自有调试组件打印线程与 PID。分别从 worker 和远端查询同一 Provider；模拟 executor 拒绝，确认每次取出的凭据有唯一完成路径。
 
-[闭卷练习 14](../exercises/14-components.md) · [← ViewGroup：孩子为什么收到 CANCEL](13-touch.md) · [路线](../ROADMAP.md) · [RealCall 与 Dispatcher：第六个请求去哪了 →](15-real-call.md)
+[闭卷练习 14](../exercises/14-components.md) · ← [13 ViewGroup：孩子为什么收到 CANCEL](13-touch.md) · [内容目录](../CONTENTS.md) · [45 InputDispatcher、ANR 与 SurfaceFlinger：三个时钟](45-input-anr.md) →

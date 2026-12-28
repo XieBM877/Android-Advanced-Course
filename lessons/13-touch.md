@@ -1,6 +1,6 @@
 # 13 · ViewGroup：孩子为什么收到 CANCEL
 
-[← ViewRootImpl：从 requestLayout 到一帧](12-view-root.md) · [路线](../ROADMAP.md) · [Service、BroadcastReceiver、ContentProvider：谁在主线程 →](14-components.md)
+← [12 ViewRootImpl：从 requestLayout 到一帧](12-view-root.md) · [内容目录](../CONTENTS.md) · [14 Service、BroadcastReceiver、ContentProvider：谁在主线程](14-components.md) →
 
 > **本课目标**：沿一次手势跟踪 TouchTarget、拦截和坐标系。在仓库根目录运行 `python3 tools/study.py show 13` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -12,6 +12,18 @@
 UI：Activity.dispatchTouchEvent → Window.superDispatchTouchEvent → DecorView → ViewGroup.dispatchTouchEvent
 DOWN：检查拦截 → 命中测试 → 子 dispatch 返回 true → addTouchTarget
 MOVE：有目标时再检查拦截 → 若拦截则给原来的子 View 发 CANCEL 并移除目标 → 后续无目标事件由父处理
+```
+
+```mermaid
+sequenceDiagram
+    participant A as 父容器
+    participant B as 子View
+    A->>B: 派发 DOWN
+    B-->>A: 消费并登记目标
+    A->>B: 派发阈值内 MOVE
+    A->>A: 决定拦截后续拖动
+    A->>B: 发送 CANCEL 并移除目标
+    A->>A: 处理后续 MOVE 与 UP
 ```
 
 ## 对着源码推演
@@ -103,4 +115,4 @@ if (cancel || oldAction == MotionEvent.ACTION_CANCEL) {
 - **禁止拦截与保证消费**：requestDisallowInterceptTouchEvent 不是强制给当前子创建目标，新的 DOWN 也会重置本轮状态。
 - **验证（设备）**：逐层打印 actionMasked、局部坐标、拦截返回值、dispatch 返回值。比较轻点与超过 touch slop 的拖动，复杂手势再加 pointerId。
 
-[闭卷练习 13](../exercises/13-touch.md) · [← ViewRootImpl：从 requestLayout 到一帧](12-view-root.md) · [路线](../ROADMAP.md) · [Service、BroadcastReceiver、ContentProvider：谁在主线程 →](14-components.md)
+[闭卷练习 13](../exercises/13-touch.md) · ← [12 ViewRootImpl：从 requestLayout 到一帧](12-view-root.md) · [内容目录](../CONTENTS.md) · [14 Service、BroadcastReceiver、ContentProvider：谁在主线程](14-components.md) →

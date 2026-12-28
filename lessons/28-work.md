@@ -1,6 +1,6 @@
 # 28 · WorkManager：持久任务为何不是定时器
 
-[← Paging 3：刷新为什么不是加载下一页](27-paging.md) · [路线](../ROADMAP.md) · [Compose：改了数据为什么没有重组 →](29-compose-state.md)
+← [27 Paging 3：刷新为什么不是加载下一页](27-paging.md) · [内容目录](../CONTENTS.md) · [56 Room migration：升级成功如何证明没有丢数据](56-migration.md) →
 
 > **本课目标**：追踪入库、调度、抢占执行资格和退避。在仓库根目录运行 `python3 tools/study.py show 28` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -12,6 +12,19 @@
 调用方：WorkManager.enqueue → WorkContinuationImpl → EnqueueRunnable.run → WorkDatabase 事务 → Schedulers.schedule
 调度入口 ⇢ Processor → WorkerWrapper → trySetRunning → ListenableWorker.startWork → 异步结果
 一次性任务：成功或失败进入相应终态；Retry → rescheduleAndResolve → ENQUEUED 等待再调度
+```
+
+```mermaid
+sequenceDiagram
+    participant A as 调用方
+    participant B as 工作库
+    participant C as 调度器
+    participant D as Worker
+    A->>B: 提交工作图
+    B->>C: 提供符合条件的工作
+    C->>B: 事务检查执行资格
+    C->>D: 开始工作
+    D-->>B: 重试时回到待调度
 ```
 
 ## 对着源码推演
@@ -103,4 +116,4 @@ WorkRequest 可视为持久化 Command；调度器是可选策略，工作依赖
 - **最早时间与准点**：退避、系统调度与约束都可推迟执行。进程被回收和用户强行停止应用也不能混为一谈。
 - **验证（测试环境）**：用测试 driver 控制约束，第一次返回 retry、第二次 success，观察 WorkInfo 与外部提交 ID；不要依赖睡眠固定分钟数的测试。
 
-[闭卷练习 28](../exercises/28-work.md) · [← Paging 3：刷新为什么不是加载下一页](27-paging.md) · [路线](../ROADMAP.md) · [Compose：改了数据为什么没有重组 →](29-compose-state.md)
+[闭卷练习 28](../exercises/28-work.md) · ← [27 Paging 3：刷新为什么不是加载下一页](27-paging.md) · [内容目录](../CONTENTS.md) · [56 Room migration：升级成功如何证明没有丢数据](56-migration.md) →

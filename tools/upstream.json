@@ -1,0 +1,68 @@
+{
+  "base": {
+    "project": "platform/frameworks/base",
+    "commit": "008444ab4b0b846a884dcbe6de97d8d5cd4e7451",
+    "files": {
+      "core/java/android/os/CombinedDeliMessageQueue/MessageQueue.java": "6c5eb2ef8ee79d700f9ad046f35144936dc1bfa95e9e29a4ebab248aa73641f8",
+      "core/jni/android_os_MessageQueue.cpp": "94e2043b82a0a37ee740b53750a36f1578037eb01bbbd2fc783b76951e6a815a",
+      "core/java/Android.bp": "b96b598a6f843de48455a4cb66d319d71f8b82bc15c00180c370fb15d86bf4f9",
+      "services/core/java/com/android/server/compat/PlatformCompat.java": "4539d411a14082f8981732a65a683e84a3aff2bb095c9fa61caf9ec864154e9f",
+      "core/java/android/app/ActivityThread.java": "843dfb280b07472a035cfec13e8d52797bc4599e73ef4759e61cb56eb8f7a7d8",
+      "core/java/android/os/MessageStack.java": "94ade123d01e155f85f391f0fc934f8713460670cb381562df632b59d673e479",
+      "core/java/android/os/MessageHeap.java": "f121d905d6cfab1852901e0dc1109ab4acbf83cb4d7a5985d32aee09427a2f05",
+      "core/java/android/os/Message.java": "2009dd83f5050d6b27bedfd62696d251d6301d9eb679129bcf69cd2c4f89ad92",
+      "core/java/android/os/WaitState.java": "007b04628b8d3a355f4d8e78e2bffe2d60ba44a821cbd2383c99a4c93e0d82b2",
+      "services/core/java/com/android/server/am/AnrHelper.java": "3f30bba2f9ef699091b45a0c04dcf116e0e58c32dfeecca79e89891e2b8f882f",
+      "services/core/java/com/android/server/am/ProcessList.java": "4767c6b827f37de0c4f0ac75df5c6a8bb247206bbf92f67eb7751dd2be355a68",
+      "services/core/java/com/android/server/wm/ActivityTaskSupervisor.java": "6a47eb90ee1929d0f74a61870b8e207c89ab91368275168cb7882a3240735800",
+      "services/core/java/com/android/server/wm/WindowManagerService.java": "c47aaf1f182c6c7e2996678306edf043c9f0367dfe0d2b42ea941cd51683bcbf"
+    }
+  },
+  "z": {
+    "project": "platform/frameworks/base",
+    "commit": "008444ab4b0b846a884dcbe6de97d8d5cd4e7451",
+    "files": {
+      "core/java/com/android/internal/os/ZygoteConnection.java": "d24b3a1fa0420c5e5b368daa6cc1f539d885b99376c3684f570cc37cd311d8ea",
+      "services/core/java/com/android/server/am/ActivityManagerService.java": "ab76cc593a441237d8368b86ce0d22712260545dd2ecbb47243d728e94f2f43c"
+    }
+  },
+  "native": {
+    "project": "platform/frameworks/native",
+    "commit": "593e3052380a5890d9c5fcefcda1e7275f6a2c01",
+    "files": {
+      "libs/binder/IPCThreadState.cpp": "088b117dba7d7b0dc64076d7b7ef1bb6cb303bba3a920bf63dba4fa835e04c2b",
+      "services/inputflinger/dispatcher/InputDispatcher.cpp": "81235fa71364755b4963239f50b185dfba9415906e69909e109272d2bc005629",
+      "services/surfaceflinger/SurfaceFlinger.cpp": "106b23aee1908476fbc10b3f3d0f552049c7d2f2f881f27b6a3345698dbfb003"
+    }
+  },
+  "utils": {
+    "project": "platform/system/core",
+    "commit": "f27a8b52f9bf2b6c185c244ea0d7373df6ecfd8a",
+    "files": {
+      "libutils/Looper.cpp": "482ff84372aa9ddc4575b5711028af51f27f4daa80bced51bed9a3d9b9154494"
+    }
+  },
+  "linux": {
+    "project": "kernel/common",
+    "commit": "ec13286298246e7ad746b1265f91a7470855e948",
+    "files": {
+      "fs/eventpoll.c": "9d3c6620645125db22e66f1af479ff5ea10574dca54f0472bccb49abaad86b33",
+      "fs/eventfd.c": "05677248fc478bb70df586dce5a5a26d9a52d7e7a216418cc655aa05e138f539",
+      "drivers/android/binder.c": "475e2d3a512e3079442e9974be953b8465405325fed3c092fde4ff9707d0ab71"
+    }
+  },
+  "bionic": {
+    "project": "platform/bionic",
+    "commit": "1e1721d77f0129d8c097bc7a745c65cece499ae1",
+    "files": {
+      "libc/bionic/sys_epoll.cpp": "569a157a80e96d3628c857eabb1ec8534cab7d96cf131617b4fc6306c53aa779"
+    }
+  },
+  "release": {
+    "project": "platform/build/release",
+    "commit": "1dd4bb079b8d31788dded6bb16758b868944e225",
+    "files": {
+      "flag_values/cp1a/RELEASE_PACKAGE_MESSAGEQUEUE_IMPLEMENTATION.textproto": "c8001b1a429ffee0495a9418fde077f2d83335ad946d818a2340f87527e04815"
+    }
+  }
+}

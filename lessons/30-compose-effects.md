@@ -1,6 +1,6 @@
 # 30 · Compose：LaunchedEffect 为什么又发请求
 
-[← Compose：改了数据为什么没有重组](29-compose-state.md) · [路线](../ROADMAP.md) · [Hilt 与 AndroidX：Factory 在哪里接手创建 →](31-hilt.md)
+← [29 Compose：改了数据为什么没有重组](29-compose-state.md) · [内容目录](../CONTENTS.md) · [31 Hilt 与 AndroidX：Factory 在哪里接手创建](31-hilt.md) →
 
 > **本课目标**：沿组合身份、key 与遗忘回调管理副作用。在仓库根目录运行 `python3 tools/study.py show 30` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -12,6 +12,19 @@
 组合：LaunchedEffect(key) → remember(key) → Composer.cache(changed(key), ...)
 成功应用：LaunchedEffectImpl.onRemembered → scope.launch；离开或换 key → 旧实例 onForgotten → cancel
 外部订阅：DisposableEffectImpl.onRemembered → 注册并存清理器；onForgotten → dispose
+```
+
+```mermaid
+sequenceDiagram
+    participant A as 组合
+    participant B as Effect
+    participant C as 旧任务
+    participant D as 新任务
+    A->>B: 记住 key A 并启动任务
+    A->>B: 同位置同 key 复用
+    A->>B: 切换 key 时遗忘旧实例
+    B->>C: 请求取消
+    A->>D: 按新 key 启动
 ```
 
 ## 对着源码推演
@@ -116,4 +129,4 @@ RememberObserver 提供生命周期钩子，DisposableEffect 体现成对获取�
 - **点击与进入**：用户点击才启动的工作用事件回调与合适 scope，不要靠每次重组执行副作用。
 - **验证（设备）**：记录每个 key 的开始、finally 和 listener 注册数。分别更换 lambda、更换 itemId、移除再插回分支，确认没有多份订阅。
 
-[闭卷练习 30](../exercises/30-compose-effects.md) · [← Compose：改了数据为什么没有重组](29-compose-state.md) · [路线](../ROADMAP.md) · [Hilt 与 AndroidX：Factory 在哪里接手创建 →](31-hilt.md)
+[闭卷练习 30](../exercises/30-compose-effects.md) · ← [29 Compose：改了数据为什么没有重组](29-compose-state.md) · [内容目录](../CONTENTS.md) · [31 Hilt 与 AndroidX：Factory 在哪里接手创建](31-hilt.md) →

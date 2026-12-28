@@ -1,6 +1,6 @@
 # 16 · Interceptor：为什么请求与响应的日志是反序
 
-[← RealCall 与 Dispatcher：第六个请求去哪了](15-real-call.md) · [路线](../ROADMAP.md) · [Retry、重定向与 HTTP 缓存：一次调用的多条路 →](17-retry-cache.md)
+← [15 RealCall 与 Dispatcher：第六个请求去哪了](15-real-call.md) · [内容目录](../CONTENTS.md) · [17 Retry、重定向与 HTTP 缓存：一次调用的多条路](17-retry-cache.md) →
 
 > **本课目标**：画出嵌套栈，推导短路、重复 proceed 和边界。在仓库根目录运行 `python3 tools/study.py show 16` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -12,6 +12,20 @@
 普通 HTTP：RealCall.getResponseWithInterceptorChain → 应用拦截器 → RetryAndFollowUp → Bridge
 → Cache → Connect → 网络拦截器 → CallServer；Response 按调用栈反向返回
 每一层：当前 chain.proceed(request) → copy(index+1) → interceptors[index].intercept(next)
+```
+
+```mermaid
+sequenceDiagram
+    participant A as 调用者
+    participant B as 拦截器甲
+    participant C as 拦截器乙
+    participant D as 终点
+    A->>B: 进入甲
+    B->>C: proceed 进入乙
+    C->>D: proceed 或短路
+    D-->>C: 响应
+    C-->>B: 先退出乙
+    B-->>A: 再退出甲
 ```
 
 ## 对着源码推演
@@ -108,4 +122,4 @@ if (exchange != null) {
 - **读取与观察**：`body.string()` 会消费流，不是无害的日志操作。诊断避免输出敏感 header 与正文。
 - **验证**：JVM 实验用三个真实 application interceptor 在末端生成本地响应，断言进入与返回顺序；不声称验证了真实网络层检查。
 
-[闭卷练习 16](../exercises/16-interceptors.md) · [← RealCall 与 Dispatcher：第六个请求去哪了](15-real-call.md) · [路线](../ROADMAP.md) · [Retry、重定向与 HTTP 缓存：一次调用的多条路 →](17-retry-cache.md)
+[闭卷练习 16](../exercises/16-interceptors.md) · ← [15 RealCall 与 Dispatcher：第六个请求去哪了](15-real-call.md) · [内容目录](../CONTENTS.md) · [17 Retry、重定向与 HTTP 缓存：一次调用的多条路](17-retry-cache.md) →

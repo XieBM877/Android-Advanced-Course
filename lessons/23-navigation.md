@@ -1,6 +1,6 @@
 # 23 · Navigation：同一目的地为何有两个 ViewModel
 
-[← Fragment 与 Activity Result：页面还在，View 怎么没了](22-fragment.md) · [路线](../ROADMAP.md) · [RecyclerView：复用的到底是什么 →](24-recycler.md)
+← [22 Fragment 与 Activity Result：页面还在，View 怎么没了](22-fragment.md) · [内容目录](../CONTENTS.md) · [24 RecyclerView：复用的到底是什么](24-recycler.md) →
 
 > **本课目标**：按 back stack entry 判断复用、弹栈与保存。在仓库根目录运行 `python3 tools/study.py show 23` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -12,6 +12,20 @@
 NavController.navigate → 按选项先尝试恢复 → 尝试 launchSingleTopInternal → 否则创建 NavBackStackEntry
 entry.viewModelStore → ViewModelStoreProvider.getViewModelStore(entry.id) → Provider 查 key
 pop → popEntryFromBackStack → 保存或销毁 → 条件满足时清该 id 的 store
+```
+
+```mermaid
+sequenceDiagram
+    participant A as 用户
+    participant B as 导航器
+    participant C as 记录甲
+    participant D as 记录乙
+    A->>B: 第一次打开详情
+    B->>C: 创建独立 entry
+    A->>B: 再次打开详情
+    B->>D: 同目的地可创建新 entry
+    A->>B: 返回
+    B->>D: 根据保存和转场决定清理
 ```
 
 ## 对着源码推演
@@ -95,4 +109,4 @@ NavController 组织导航，Navigator 处理具体目的地，entry 相当于�
 - **popUpTo 与 inclusive**：是否连目标一起弹出会直接影响该 owner 的存活。
 - **验证（设备）**：用不同参数连续进同一目的地，记录 entry.id、VM 标识、转场结束和 onCleared。分别切换保存选项，等动画完成再比较。
 
-[闭卷练习 23](../exercises/23-navigation.md) · [← Fragment 与 Activity Result：页面还在，View 怎么没了](22-fragment.md) · [路线](../ROADMAP.md) · [RecyclerView：复用的到底是什么 →](24-recycler.md)
+[闭卷练习 23](../exercises/23-navigation.md) · ← [22 Fragment 与 Activity Result：页面还在，View 怎么没了](22-fragment.md) · [内容目录](../CONTENTS.md) · [24 RecyclerView：复用的到底是什么](24-recycler.md) →

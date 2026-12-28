@@ -1,6 +1,6 @@
 # 03 · ThreadPoolExecutor：排队、拒绝与消失的异常
 
-[← ThreadLocal：同一个 key，为什么读到别人的请求](02-thread-local.md) · [路线](../ROADMAP.md) · [apply、let 与 lazy：谁返回谁，谁保存结果 →](04-kotlin-functions.md)
+← [02 ThreadLocal：同一个 key，为什么读到别人的请求](02-thread-local.md) · [内容目录](../CONTENTS.md) · [35 JMM、ReentrantLock 与 AQS：唤醒为什么不等于拿锁](35-jmm-aqs.md) →
 
 > **本课目标**：用四个任务走完准入策略，读懂 FutureTask 终态。在仓库根目录运行 `python3 tools/study.py show 03` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -12,6 +12,21 @@
 提交线程：submit(Callable) → newTaskFor → execute(FutureTask) → 建 worker、入队或拒绝
 worker：runWorker → FutureTask.run → Callable.call → set 或 setException
 等待线程：Future.get → 等待终态 → report → 返回值或抛异常
+```
+
+```mermaid
+sequenceDiagram
+    participant A as 提交方
+    participant B as 线程池
+    participant C as 工作线程
+    participant D as 队列
+    participant E as Future
+    A->>B: submit 包装 FutureTask
+    B->>C: 优先补核心线程
+    B->>D: 核心已满尝试 offer
+    B->>C: 队列满再尝试扩充
+    C->>E: 记录结果或异常
+    A->>E: get 观察终态
 ```
 
 ## 对着源码推演
@@ -106,4 +121,4 @@ Executor 抽象分离提交与执行；Runnable 像 Command，RejectedExecutionH
 - **取消与终止**：`cancel(true)` 可以尝试中断，不保证业务立即停止；主线程 `get()` 仍会阻塞 UI。
 - **验证**：JVM 实验用 latch 固定四次提交的前提。把容量改为 3，观察 D 不再被拒绝，别在释放闸门前等待所有 Future。
 
-[闭卷练习 03](../exercises/03-executor.md) · [← ThreadLocal：同一个 key，为什么读到别人的请求](02-thread-local.md) · [路线](../ROADMAP.md) · [apply、let 与 lazy：谁返回谁，谁保存结果 →](04-kotlin-functions.md)
+[闭卷练习 03](../exercises/03-executor.md) · ← [02 ThreadLocal：同一个 key，为什么读到别人的请求](02-thread-local.md) · [内容目录](../CONTENTS.md) · [35 JMM、ReentrantLock 与 AQS：唤醒为什么不等于拿锁](35-jmm-aqs.md) →

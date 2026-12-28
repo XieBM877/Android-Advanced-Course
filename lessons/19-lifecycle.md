@@ -1,6 +1,6 @@
 # 19 · LifecycleRegistry 与 repeatOnLifecycle：何时重新收集
 
-[← 连接池与 ResponseBody：谁让连接回到可用状态](18-connection.md) · [路线](../ROADMAP.md) · [ViewModel 与 SavedStateHandle：旋转和杀进程差在哪 →](20-view-model.md)
+← [50 OkHttp 5 Fast Fallback 与 HTTP/2 流控](50-okhttp5.md) · [内容目录](../CONTENTS.md) · [20 ViewModel 与 SavedStateHandle：旋转和杀进程差在哪](20-view-model.md) →
 
 > **本课目标**：把 06、07 的协程图接到生命周期状态机。在仓库根目录运行 `python3 tools/study.py show 19` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -12,6 +12,19 @@
 主线程：LifecycleRegistry.handleLifecycleEvent → moveToState → sync → backwardPass 或 forwardPass → dispatchEvent
 STARTED 门槛：ON_START → launch 收集；ON_STOP → cancel；再次 ON_START → 新 Job
 ON_DESTROY 或外层取消 → 结束等待 → finally 清理观察者
+```
+
+```mermaid
+sequenceDiagram
+    participant A as Owner
+    participant B as Registry
+    participant C as 重复任务
+    A->>B: 进入 STARTED
+    B->>C: 启动新 Job
+    A->>B: ON_STOP
+    B->>C: 取消并清理
+    A->>B: 再次 ON_START
+    B->>C: 前轮清理后重新开始
 ```
 
 ## 对着源码推演
@@ -113,4 +126,4 @@ LifecycleRegistry 是带状态追赶的 Observer，repeat 把事件适配为结�
 - **可见与可交互**：STARTED、RESUMED 门槛不同，先按业务选；不能笼统说“后台就取消”。
 - **验证（设备）**：给每轮 block 生成序号，记录开始、finally 和网络入口。分别做 pause/resume 与 stop/start，再以冷流、共享流对照。
 
-[闭卷练习 19](../exercises/19-lifecycle.md) · [← 连接池与 ResponseBody：谁让连接回到可用状态](18-connection.md) · [路线](../ROADMAP.md) · [ViewModel 与 SavedStateHandle：旋转和杀进程差在哪 →](20-view-model.md)
+[闭卷练习 19](../exercises/19-lifecycle.md) · ← [50 OkHttp 5 Fast Fallback 与 HTTP/2 流控](50-okhttp5.md) · [内容目录](../CONTENTS.md) · [20 ViewModel 与 SavedStateHandle：旋转和杀进程差在哪](20-view-model.md) →

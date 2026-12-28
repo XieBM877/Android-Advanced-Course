@@ -14,6 +14,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = json.loads((ROOT / 'tools/sources.json').read_text(encoding='utf-8'))
+UPSTREAM = json.loads((ROOT / 'tools/upstream.json').read_text(encoding='utf-8'))
+LANGUAGES = {'java': '.java', 'kotlin': '.kt', 'c': '.c', 'cpp': '.cpp', 'text': ('.bp', '.textproto')}
 GRADLE = Path(os.environ.get('GRADLE_USER_HOME', Path.home() / '.gradle'))
 CACHE = GRADLE / 'caches/modules-2/files-2.1'
 SDK = Path(os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT')
@@ -21,7 +23,7 @@ SDK = Path(os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT')
 ANDROID = SDK / 'sources/android-35'
 EXCERPT = re.compile(
     r'^\*\*源码 · ([^\n]+?)\*\*\s+`(\w+)!([^:`\n]+):(\d+)-(\d+)`\n\n'
-    r'```(java|kotlin)\n// 导读：[^\n]+\n(.*?)\n```$', re.M | re.S)
+    r'```(java|kotlin|c|cpp|text)\n// 导读：[^\n]+\n(.*?)\n```$', re.M | re.S)
 
 
 def read(path):
@@ -42,6 +44,13 @@ def source_jar(key):
 
 @lru_cache(None)
 def lines(key, file):
+    if key in UPSTREAM:
+        path = ROOT / '.sources/upstream' / key / file
+        record = UPSTREAM[key]
+        if (not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != record['files'][file]
+                or not SOURCES[key][0].endswith(record['commit'][:12])):
+            raise ValueError(f'{key}!{file} 缺失或校验失败，见 SOURCES.md')
+        return read(path).splitlines()
     if key == 'a':
         props = ANDROID / 'source.properties'
         if not props.exists() or 'Pkg.Revision=1' not in read(props).splitlines():
@@ -59,11 +68,24 @@ def require(condition, reason):
 def check_docs(lessons):
     expected = {p.name for p in lessons}
     roadmap = read(ROOT / 'ROADMAP.md')
+    contents = read(ROOT / 'CONTENTS.md')
+    ordered = re.findall(r'^\| \d+ \| \d+ \| .*?\]\(lessons/([^)]+)\)', contents, re.M)
+    require(len(ordered) == len(expected) and set(ordered) == expected, '内容目录需逐课列出且无重复')
+    require(ordered == re.findall(r'^- .*?\]\(lessons/([^)]+)\)', roadmap, re.M), '路线与目录顺序不同')
     for folder in ('exercises', 'answers'):
         files = {p.name for p in (ROOT / folder).glob('*.md')}
         require(files == expected, f'{folder} 与讲义不匹配：{files ^ expected}')
     for i, lesson in enumerate(lessons, 1):
         name, md = lesson.name, read(lesson)
+        position = ordered.index(name)
+        for peer in (position - 1, position + 1):
+            if 0 <= peer < len(ordered):
+                require(f']({ordered[peer]})' in md, f'{name} 缺少相邻课程导航')
+        chart = re.search(r'```mermaid\nsequenceDiagram\n(.*?)\n```', md, re.S)
+        require(chart, f'{name} 缺少 Mermaid 时序图')
+        people = set(re.findall(r'participant (\w+) as ', chart[1]))
+        arrows = re.findall(r'^\s*(\w+)-{1,2}>>(\w+): .+$', chart[1], re.M)
+        require(len(arrows) >= 3 and all({a, b} <= people for a, b in arrows), f'{name} 时序图参与者有误')
         require(name.startswith(f'{i:02}-') and f'(lessons/{name})' in roadmap, f'检查顺序和路线：{name}')
         for section in ('先走调用链', '对着源码推演', '设计模式与取舍', '易混点与验证'):
             require('## ' + section in md, f'{name} 缺少 {section}')
@@ -77,7 +99,8 @@ def check_docs(lessons):
         for path in (ROOT / folder).glob('*.md'):
             md = read(path)
             require(md.count('```') % 2 == 0, f'{path} 代码块未闭合')
-            for link in re.findall(r'\]\(([^)]+)\)', md):
+            prose = re.sub(r'```.*?```', '', md, flags=re.S)
+            for link in re.findall(r'\]\(([^)]+)\)', prose):
                 if '://' not in link and not link.startswith('#'):
                     require((path.parent / link.split('#')[0]).is_file(), f'{path} 断链：{link}')
 
@@ -91,7 +114,7 @@ def check_excerpts(lesson, mode, context):
         ref = f'{lesson.name} {key}!{file}:{first}-{last}'
         require(label == SOURCES[key][0].split(':', 1)[-1], f'{ref} 版本标签不符')
         require(not Path(file).is_absolute() and '..' not in Path(file).parts, f'{ref} 非法路径')
-        require(file.endswith('.kt' if lang == 'kotlin' else '.java'), f'{ref} 语言与文件不符')
+        require(file.endswith(LANGUAGES[lang]), f'{ref} 语言与文件不符')
         require(low > 0 and high - low + 1 == len(snippet.splitlines()), f'{ref} 行数不符')
         if mode == 'check':
             continue

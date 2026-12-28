@@ -1,6 +1,6 @@
 # 06 · Job：一个子任务失败，谁要陪它结束
 
-[← suspend：回调先到和后到为何都能继续](05-continuation.md) · [路线](../ROADMAP.md) · [Flow 与 StateFlow：为什么 UI 跳过了中间值 →](07-state-flow.md)
+← [36 Java 反射与 Kotlin 字节码：泛型去哪了](36-jvm-abi.md) · [内容目录](../CONTENTS.md) · [07 Flow 与 StateFlow：为什么 UI 跳过了中间值](07-state-flow.md) →
 
 > **本课目标**：根据父子图推导取消、等待和异常传播。在仓库根目录运行 `python3 tools/study.py show 06` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
@@ -12,6 +12,20 @@
 子协程异常 → JobSupport.cancelParent → ChildHandle → 父 Job.childCancelled
 普通父 Job → cancelImpl → 通知其他子任务 → 等子任务结束 → 完成
 监督父 Job → 不因直接子任务失败而取消自身；父主动取消仍可向下传递
+```
+
+```mermaid
+sequenceDiagram
+    participant A as 子任务乙
+    participant B as 普通父任务
+    participant C as 子任务甲
+    participant D as 调用者
+    participant E as 监督父任务
+    A->>B: 上报非取消异常
+    B->>C: 请求取消
+    C-->>B: 完成清理
+    B-->>D: 传播失败
+    A->>E: 另一种策略可隔离直接子任务失败
 ```
 
 ## 对着源码推演
@@ -85,4 +99,4 @@ Job 树有 Composite 式的层次；监督通过覆写传播钩子改变策略�
 - **取消与业务错误**：广泛 catch 或 `runCatching` 可能吞掉取消，通常应重新抛出 CancellationException。
 - **验证**：给 A 的 finally、B 的 throw 和 scope 外 catch 各打点。让 A 先发“已启动”信号，避免把没开始误判成没清理。
 
-[闭卷练习 06](../exercises/06-job.md) · [← suspend：回调先到和后到为何都能继续](05-continuation.md) · [路线](../ROADMAP.md) · [Flow 与 StateFlow：为什么 UI 跳过了中间值 →](07-state-flow.md)
+[闭卷练习 06](../exercises/06-job.md) · ← [36 Java 反射与 Kotlin 字节码：泛型去哪了](36-jvm-abi.md) · [内容目录](../CONTENTS.md) · [07 Flow 与 StateFlow：为什么 UI 跳过了中间值](07-state-flow.md) →

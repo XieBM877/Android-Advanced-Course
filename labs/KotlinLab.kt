@@ -1,14 +1,20 @@
 import java.io.IOException
+import java.io.EOFException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import okhttp3.*
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import okio.ForwardingSource
+import okio.buffer
 
 private fun deferredValue() {
     var attempts = 0
@@ -74,6 +80,65 @@ private suspend fun latestState() = coroutineScope {
     job.join()
     check(seen == listOf("A", "C"))
     println("07 OK  写 A → B → A → C，慢订阅者看到 $seen")
+}
+
+private suspend fun deliveryContracts() {
+    val channel = Channel<Int>(capacity = 1)
+    check(channel.trySend(7).isSuccess)
+    val full = channel.trySend(8)
+    check(full.isFailure && !full.isClosed)
+    channel.close()
+    check(channel.trySend(9).isClosed)
+    check(channel.receiveCatching().getOrThrow() == 7 && channel.receiveCatching().isClosed)
+    val events = MutableSharedFlow<Int>(replay = 0, extraBufferCapacity = 1)
+    check(events.tryEmit(7) && events.tryEmit(8) && events.replayCache.isEmpty())
+    val seen = events.onSubscription { events.emit(9) }.first()
+    check(seen == 9)
+    println("37 OK  通道满与关闭不同；无订阅者的 SharedFlow 不保留额外缓冲")
+}
+
+private fun rejectionAndCache() {
+    val executor = Executors.newSingleThreadExecutor().apply { shutdown() }
+    val dispatcher = Dispatcher(executor)
+    val client = OkHttpClient.Builder().dispatcher(dispatcher)
+        .dns(object : Dns {
+            override fun lookup(hostname: String): List<java.net.InetAddress> = error("unexpected DNS")
+        }).build()
+    val request = Request.Builder().url("https://example.invalid/feed").build()
+    var failedOn: Thread? = null
+    client.newCall(request).enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) {
+            check(e.cause is java.util.concurrent.RejectedExecutionException)
+            failedOn = Thread.currentThread()
+        }
+        override fun onResponse(call: Call, response: Response) {
+            response.close()
+            error("unexpected response")
+        }
+    })
+    check(failedOn === Thread.currentThread() && dispatcher.runningCallsCount() == 0)
+    println("15 OK  被拒绝的异步请求在提交线程通知失败，running 已归零")
+    val offline = request.newBuilder().cacheControl(CacheControl.FORCE_CACHE).build()
+    client.newCall(offline).execute().use {
+        check(it.code == 504 && it.networkResponse == null && it.cacheResponse == null)
+    }
+    println("17 OK  only-if-cached 没有缓存，未发网络也能返回 504")
+}
+
+private fun partialRead() {
+    // Do not use Buffer directly as the source: force the RealBufferedSource path.
+    fun sixBytes() = object : ForwardingSource(Buffer().writeUtf8("123456")) {}.buffer()
+    sixBytes().use { check(!it.request(8) && it.readUtf8() == "123456") }
+    sixBytes().use { source ->
+        check(runCatching { source.require(8) }.exceptionOrNull() is EOFException)
+        check(source.readUtf8() == "123456")
+    }
+    sixBytes().use { source ->
+        val sink = Buffer()
+        check(runCatching { source.readFully(sink, 8) }.exceptionOrNull() is EOFException)
+        check(source.exhausted() && sink.readUtf8() == "123456")
+    }
+    println("49 OK  同为 EOF，require 与 readFully(Buffer, n) 保留字节的位置不同")
 }
 
 private fun wrap(name: String, log: MutableList<String>) = Interceptor { chain ->
@@ -181,7 +246,10 @@ fun main() = runBlocking {
         twoTimings()
         failureBoundary()
         latestState()
+        deliveryContracts()
         localHttp()
+        rejectionAndCache()
+        partialRead()
         callbackBridge()
         lateResults()
     }

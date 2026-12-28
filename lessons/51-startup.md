@@ -6,6 +6,8 @@
 
 明明删掉了 Application 里的初始化，冷启动仍做了同一件事。不要只搜调用点：先看 manifest 合并产物、Provider 和初始化依赖，再分开追 Activity 的 View 创建与布局回调。
 
+> **源码范围**：Startup 1.1.1、AppCompat 1.7.0、Core KTX 1.15.0。依赖初始化、视图创建与布局回调是三个入口。
+
 ## 先走调用链
 
 ```text
@@ -102,6 +104,35 @@ public inline fun View.doOnLayout(crossinline action: (view: View) -> Unit) {
 ```
 
 三个片段属于不同库的独立入口，用来按时间分摊首屏成本。先判断首帧是否真依赖某初始化，再把可延迟项按使用场景触发，记录从启动移到第一次点击的成本。
+
+### 为什么声明“延迟初始化”后仍在首屏做了工作？
+
+**源码 · startup-runtime:1.1.1**　`st!androidx/startup/AppInitializer.java:126-129`
+
+```java
+// 导读：isEagerlyInitialized 查的是 mDiscovered，而不是是否已经有一份结果。这两个问题可以给出不同答案。
+public boolean isEagerlyInitialized(@NonNull Class<? extends Initializer<?>> component) {
+    // If discoverAndInitialize() was never called, then nothing was eagerly initialized.
+    return mDiscovered.contains(component);
+}
+```
+
+**源码 · startup-runtime:1.1.1**　`st!androidx/startup/AppInitializer.java:184-190`
+
+```java
+// 导读：创建成功才从递归路径移除并写入 mInitialized；已经完成的依赖可以直接返回缓存结果。
+        initializing.remove(component);
+        mInitialized.put(component, result);
+    } catch (Throwable throwable) {
+        throw new StartupException(throwable);
+    }
+} else {
+    result = mInitialized.get(component);
+```
+
+先不要把几个集合都翻译成“已初始化”。设 A 是 manifest 发现的唯一入口，A 依赖 B，B 不在发现集合里。当递归正在进入 B 时，路径集合含 A、B，结果表还没 B；B 返回后，结果表有 B，路径集合只剩 A；A 结束后，两者都在结果表。**B 完全可能没被直接发现却已经执行。**
+
+对照实验分三组：保持 A→B 不变只删 B 的直接入口；再切断 A 对 B 的启动期依赖；最后在第一次真实使用前显式请求 B。分别量启动和首次使用。若启动段没减，先查是否还有其他可达路径，不要转头就怀疑 AppCompat 的布局耗时。图库创建、依赖图和 doOnLayout 是不同阶段，不要把三套库当作一条必经栈。
 
 ## 设计模式与取舍
 

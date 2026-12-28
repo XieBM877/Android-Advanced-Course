@@ -6,6 +6,8 @@
 
 用户连续打开两个不同商品详情，都是 `detail`，为什么各有一份 ViewModel？destination 是页面定义，entry 是一次进栈记录。第 20 课的 store 属于谁，才是关键。
 
+> **源码范围**：Navigation 2.8.9。本课是 Navigation 2，Navigation 3 的另一套模型见 55。
+
 ## 先走调用链
 
 ```text
@@ -87,6 +89,55 @@ if (!saveState && !transitioning) {
 ```
 
 若普通 pop 顶部 b、不保存、无未完成转场，b 的 store 可清除，a 重新成为可见页面。若要切换多标签页，saveState 和后续 restoreState 需正确配对且有可恢复记录；保留状态会占用资源。进程死亡后恢复的是可重建信息，不是原 VM Java 对象。Kotlin DSL 和 Java NavOptions.Builder 最终都得看这些选项值。
+
+### launchSingleTop 换了参数，会不会换 ViewModel？
+
+**源码 · navigation-runtime:2.8.9**　`nav!androidx/navigation/NavController.kt:2072-2078`
+
+```kotlin
+// 导读：图节点要核对整段子层级；普通目的地则核对当前栈顶的 destination ID。不能只查参数相同或历史里出现过。
+    if (backQueue.size - nodeIndex != childHierarchyId.size) return false
+    val backQueueId = backQueue.subList(nodeIndex, backQueue.size).map { it.destination.id }
+    // then make sure the backstack and singleTop stack is exact match
+    if (backQueueId != childHierarchyId) return false
+} else if (node.id != currentBackStackEntry?.destination?.id) {
+    return false
+}
+```
+
+**源码 · navigation-runtime:2.8.9**　`nav!androidx/navigation/NavController.kt:2082-2087`
+
+```kotlin
+// 导读：成功路径可构造新的 entry 包装对象并交给后续流程。不要只靠 entry 引用变化判断逻辑状态已重建。
+while (backQueue.lastIndex >= nodeIndex) {
+    val oldEntry = backQueue.removeLastKt()
+    unlinkChildFromParent(oldEntry)
+    val newEntry = NavBackStackEntry(oldEntry, oldEntry.destination.addInDefaultArgs(args))
+    tempBackQueue.addFirst(newEntry)
+}
+```
+
+**源码 · navigation-common:2.8.9**　`nc!androidx/navigation/NavBackStackEntry.kt:80-91`
+
+```kotlin
+// 导读：构造器接收新的 arguments，却沿用了旧 entry.id 与 store provider。回到前文的 getViewModelStore(id) 看实际身份。
+constructor(
+    entry: NavBackStackEntry,
+    arguments: Bundle? = entry.arguments
+) : this(
+    entry.context,
+    entry.destination,
+    arguments,
+    entry.hostLifecycleState,
+    entry.viewModelStoreProvider,
+    entry.id,
+    entry.savedState
+) {
+```
+
+假设栈顶是同一个普通 Detail 目的地，参数为 7；再次导航到 Detail(8)，本次未走 restore、未弹出 owner，且 singleTop 判断成功。外壳可变、参数可变，`store + VM key + 类型` 却可能全部未变。若 V1 只在 init 里读取一次商品 7，切到 8 后还显示 7，并不能证明 Router 没收到参数。更换业务查询时显式传新 ID 或重新定义 owner，而不是期望工厂再做一次初始化。
+
+反例：栈是 `[Home, Detail(7), Cart]`，此刻目标不是栈顶，不能按上面的路径假定复用。这是 Navigation 2.8.9 的实现，不外推到第 55 课的 Navigation 3。
 
 ## 设计模式与取舍
 

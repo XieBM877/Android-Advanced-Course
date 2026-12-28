@@ -194,5 +194,13 @@
   "release": [
     "android17-qpr2-release @ 1dd4bb079b8d",
     null
+  ],
+  "jdk7": [
+    "OpenJDK 7u80-b15 @ 9fb52579b13d",
+    null
+  ],
+  "jdk8": [
+    "OpenJDK 8u402-b06 @ d4b472ff9378",
+    null
   ]
 }

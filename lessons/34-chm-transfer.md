@@ -6,6 +6,8 @@
 
 扩容最难的问题不是“数组变成两倍”，而是读者还拿着旧数组时，如何既不让它断路，又允许写者搬家？把旧桶想成分批交接的路口：新路准备好后才放路标。
 
+> **源码范围**：Android SDK 35 rev 1。
+
 ## 先走调用链
 
 ```text
@@ -184,6 +186,48 @@ else if ((f = tabAt(tab, i = (n - 1) & h)) == null) {
 一个调用算出 null 没有建立映射，下次可以再次算；抛异常、显式删除、进程重启也都会改变“只执行一次”的前提。冲突 key 也可能等在同一个桶。递归修改同一张表还可能触发递归更新检测。不要在锁里等待需要同一桶才能完成的另一个任务。
 
 **更好的单飞设计**：短临界区只发布一个 Promise；获胜者在表操作之外执行慢 I/O，其他请求等待同一 Promise。成功、异常和取消都定义清理，使用 `remove(key, mine)` 避免清掉替代者。若等待者之一取消，先决定是只取消这名等待者，还是无人等待才停共享工作。第 46 课会看到 Retrofit 把方法解析放到独立占位锁上，而不是把建模过程塞进 CHM 的桶操作。
+
+### 同一个桶拆成 7 和 6：为什么转发标记最后才写？
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!java/util/concurrent/ConcurrentHashMap.java:2547-2554`
+
+```java
+// 导读：先为两侧各选表示，再发布两个新槽，最后标记旧槽。另一侧为空时，足够大的整组可以直接复用原 TreeBin。
+ln = (lc <= UNTREEIFY_THRESHOLD) ? untreeify(lo) :
+    (hc != 0) ? new TreeBin<K,V>(lo) : t;
+hn = (hc <= UNTREEIFY_THRESHOLD) ? untreeify(hi) :
+    (lc != 0) ? new TreeBin<K,V>(hi) : t;
+setTabAt(nextTab, i, ln);
+setTabAt(nextTab, i + n, hn);
+setTabAt(tab, i, fwd);
+advance = true;
+```
+
+用第 01 课同样的低位分布，但以 **CHM 内部**已经计算好的非负 hash 为前提。旧容量 64，旧下标 1，旧树里 13 项。`hash & 64` 为零的有 7 个，其余 6 个。低组落新槽 1，需建 TreeBin；高组落 65，转回普通链。若 13 个全部在低组，另一边为空，读取第 2548 行可见低组复用 t，不必为了扩容把整棵相同的树重新搭一遍。
+
+直接删除又不同：
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!java/util/concurrent/ConcurrentHashMap.java:3000-3013`
+
+```java
+// 导读：先维护 prev/next；过小的结构返回 true 让调用者作相应转换。判断的是树形，不是精确遍历计数。
+if (pred == null)
+    first = next;
+else
+    pred.next = next;
+if (next != null)
+    next.prev = pred;
+if (first == null) {
+    root = null;
+    return true;
+}
+if ((r = root) == null || r.right == null || // too small
+    (rl = r.left) == null || rl.left == null)
+    return true;
+lockRoot();
+```
+
+和 HashMap 的共同点是区分拆分与删除，不同点是并发读者可能还持有原桶引用。拆分时先发目标再发路标，是让从旧数组来的读者有连续查找路径。若实验只在全部线程结束后检查 size，恰好会漏掉“迁移期间短暂查不到已有键”的错误。更强测试是先写一组永不删除的哨兵键，再让写者添加互不重叠的键、读者全程核对哨兵值。
 
 ## 设计模式与取舍
 

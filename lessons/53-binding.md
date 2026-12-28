@@ -6,6 +6,8 @@
 
 布局都生成了 `FooBinding`，为什么一个需要手写 setText，另一个能跟着数据刷新？相似的生成类名背后分别是**引用查找**与**失效后计算表达式**。
 
+> **源码范围**：View Binding 8.7.3、Data Binding 8.7.3。只展示运行库，不虚构当前项目的生成类。
+
 ## 先走调用链
 
 ```text
@@ -96,6 +98,51 @@ protected abstract void executeBindings();
 ```
 
 假设同一帧内 title 连改三次。表达式可能只执行一次并读最新值，不保证把三个中间值都画出来。这里的 mPendingRebind 与第 21 课 LiveData 待发槽是两个独立合并点。Fragment 中赋 `binding.lifecycleOwner = viewLifecycleOwner` 让依赖生命周期的绑定跟随这一轮 View；销毁时仍应清理自身字段和外部监听。
+
+### mPendingRebind 已经清了，为什么表达式仍没有执行？
+
+**源码 · databinding-runtime:8.7.3**　`db!androidx/databinding/ViewDataBinding.java:201-218`
+
+```java
+// 导读：Runnable 一开始就清 pending。API 19 及以上若 root 尚未附着，会改为注册重新附着监听并提前返回，尚未执行表达式。
+private final Runnable mRebindRunnable = new Runnable() {
+    @Override
+    public void run() {
+        synchronized (this) {
+            mPendingRebind = false;
+        }
+        processReferenceQueue();
+        if (VERSION.SDK_INT >= VERSION_CODES.KITKAT) {
+            // Nested so that we don't get a lint warning in IntelliJ
+            if (!mRoot.isAttachedToWindow()) {
+                // Don't execute the pending bindings until the View
+                // is attached again.
+                mRoot.removeOnAttachStateChangeListener(ROOT_REATTACHED_LISTENER);
+                mRoot.addOnAttachStateChangeListener(ROOT_REATTACHED_LISTENER);
+                return;
+            }
+        }
+        executePendingBindings();
+```
+
+**源码 · databinding-runtime:8.7.3**　`db!androidx/databinding/ViewDataBinding.java:494-502`
+
+```java
+// 导读：进入真正执行前还查重入与 hasPendingBindings。正在执行一轮时再次被请求，应重新预约，而非直接递归刷新整棵绑定树。
+if (mIsExecutingPendingBindings) {
+    requestRebind();
+    return;
+}
+if (!hasPendingBindings()) {
+    return;
+}
+mIsExecutingPendingBindings = true;
+mRebindHalted = false;
+```
+
+例：列表项排好 rebind 后在下一帧前被移出窗口。这时 `pending=false` 可以和“表达式还脏”同时成立。重新 attach 再检查；若 holder 已换到另一个 item，还要看当前绑定对象和业务 ID。另一条路径是同步提前执行了 pending bindings，轮到原回调时已无脏数据，也会直接返回。
+
+调试按预约、root 是否 attached、是否存在失效表达式、生成类实际赋值四处计数。若前两项有日志而最后一项没有，不要直接把问题归到 LiveData 未通知。这里的“能否执行”与第 22 课 View 的 owner 是否仍存活也不能互相替代。
 
 ## 设计模式与取舍
 

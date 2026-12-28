@@ -14,4 +14,8 @@ A 包 B，B 直接返回带 body 的本地 Response，后面还有 C。A 的 fin
 
 怎样分别量一次业务调用和每一跳网络的耗时？
 
+## 4. 同一跳和同一次调用
+
+应用层一次、网络层两次，能否据此判断网络拦截器非法重复 proceed？
+
 [回讲义](../lessons/16-interceptors.md) · 做完再看 [独立答案](../answers/16-interceptors.md)

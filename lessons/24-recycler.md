@@ -6,6 +6,8 @@
 
 快速滚动出现错图，提交新 List 又偶尔不刷新。前者常是 **holder 身份与行身份混淆**，后者常是 **前后快照其实指向同一对象**。两条路径最后在 bind 相遇。
 
+> **源码范围**：RecyclerView 1.3.0。
+
 ## 先走调用链
 
 ```text
@@ -45,15 +47,6 @@ if (holder != null) {
 
 先前还可能检查 pre-layout 的 changed scrap、按位置查 scrap/隐藏/缓存、stable ID 以及自定义扩展。它们有前提和校验，不是每次依次穿过固定四层。命中仍有效且已绑定的缓存有机会跳过 bind；池命中只省创建，通常还要装入新行的数据。
 
-**源码 · recyclerview:1.3.0**　`rv!androidx/recyclerview/widget/RecyclerView.java:6847-6849`
-
-```java
-// 导读：在需要绑定的分支，把布局位置映射到 Adapter 数据位置。预取预算也是条件之一。
-    final int offsetPosition = mAdapterHelper.findPositionOffset(position);
-    bound = tryBindViewHolderByDeadline(holder, offsetPosition, position, deadlineNs);
-}
-```
-
 教学场景：holder H 先绑定 A 再绑定 B。A 的图片晚于 B 返回，若只持有 H 就会覆盖 B。绑定时重置占位、选中态、可见性，取消旧加载并校验当前绑定 ID。点击时重新取 `bindingAdapterPosition` 并检查 NO_POSITION，或传不可变业务 ID，不要长期捕获第一次的 position。
 
 **源码 · recyclerview:1.3.0**　`rv!androidx/recyclerview/widget/AsyncListDiffer.java:254-262`
@@ -84,6 +77,51 @@ public void run() {
 ```
 
 先提交版本 10 再提交 11，若 11 先完成，10 即使算完也不提交。`areItemsTheSame` 判断是不是同一行，`areContentsTheSame` 判断显示内容需不需要变化。Kotlin `toList()` 只是浅拷贝；Java `new ArrayList<>(old)` 同理，共享可变行仍可能破坏比较。
+
+### 拿到 holder 后，什么条件决定是否重新绑定？
+
+**源码 · recyclerview:1.3.0**　`rv!androidx/recyclerview/widget/RecyclerView.java:6719-6727`
+
+```java
+// 导读：预布局先试 changed scrap；普通候选也要过位置与类型等有效性检查。找到非空对象并不是整个复用过程结束。
+if (mState.isPreLayout()) {
+    holder = getChangedScrapViewForPosition(position);
+    fromScrapOrHiddenOrCache = holder != null;
+}
+// 1) Find by position from scrap/hidden list/cache
+if (holder == null) {
+    holder = getScrapOrHiddenOrCachedHolderForPosition(position, dryRun);
+    if (holder != null) {
+        if (!validateViewHolderForOffsetPosition(holder)) {
+```
+
+**源码 · recyclerview:1.3.0**　`rv!androidx/recyclerview/widget/RecyclerView.java:6837-6848`
+
+```java
+// 导读：真正决定 bind 的是这个条件。预布局且已绑定时先记位置；其他情况还要看未绑定、需要更新、已失效这三个标志。
+boolean bound = false;
+if (mState.isPreLayout() && holder.isBound()) {
+    // do not update unless we absolutely have to.
+    holder.mPreLayoutPosition = position;
+} else if (!holder.isBound() || holder.needsUpdate() || holder.isInvalid()) {
+    if (DEBUG && holder.isRemoved()) {
+        throw new IllegalStateException("Removed holder should be bound and it should"
+                + " come here only in pre-layout. Holder: " + holder
+                + exceptionLabel());
+    }
+    final int offsetPosition = mAdapterHelper.findPositionOffset(position);
+    bound = tryBindViewHolderByDeadline(holder, offsetPosition, position, deadlineNs);
+```
+
+把回收路径改成可观测的三种输入，均先假设没有被其他检查淘汰：
+
+| 条件 | 此处发生什么 | 不应推断 |
+|---|---|---|
+| 非预布局，命中已绑定、未失效、无需更新的候选 | 跳过这次 bind | 不能认为 holder 每次滚回来都重新请求图片 |
+| 从池拿到并 reset 的 holder | 需要尝试绑定，受 deadline 等约束 | 免创建不等于免绑定 |
+| pre-layout 且已有绑定 | 记 preLayoutPosition，保留旧信息 | 不能拿这个位置作为最终业务 ID |
+
+要分辨卡顿来自 inflate 还是 bind，逐 `viewType` 计 `onCreateViewHolder`、全量 bind、payload bind、图片完成与 item ID。池命中已经很高却仍慢时，继续扩大池只增加滞留的 View。先验证真正的长尾是否是重复格式化、同步解码或错误的 diff 输入。
 
 ## 设计模式与取舍
 

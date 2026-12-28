@@ -1,26 +1,9 @@
-import java.util.HashMap;
 import java.util.concurrent.*;
+import java.util.concurrent.locks.ReentrantLock;
 
 public final class JavaLab {
     private static void check(boolean ok) {
         if (!ok) throw new AssertionError();
-    }
-
-    private static final class Key {
-        int id = 1;
-        public int hashCode() { return id; }
-        public boolean equals(Object other) { return other instanceof Key k && id == k.id; }
-    }
-
-    private static void mutableKey() {
-        var map = new HashMap<Key, String>(16);
-        var k = new Key();
-        map.put(k, "Ada");
-        k.id = 17;
-        check(map.size() == 1 && map.get(k) == null);
-        k.id = 1;
-        check("Ada".equals(map.get(k)));
-        System.out.println("01 OK  同桶不同 hash：节点还在，查询未命中");
     }
 
     private static void reusedThread() throws Exception {
@@ -69,6 +52,50 @@ public final class JavaLab {
         }
     }
 
+    private static void silentRejection() throws Exception {
+        var gate = new CountDownLatch(1);
+        var pool = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1));
+        try {
+            pool.submit(() -> { gate.await(); return null; });
+            var queued = pool.submit(() -> "B");
+            pool.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+            check(pool.submit(Thread::currentThread).get() == Thread.currentThread());
+            pool.setRejectedExecutionHandler(new ThreadPoolExecutor.DiscardPolicy());
+            var discarded = pool.submit(() -> "D");
+            pool.shutdown();
+            gate.countDown();
+            check(pool.awaitTermination(5, TimeUnit.SECONDS));
+            check(queued.isDone() && !discarded.isDone());
+            check(discarded.cancel(false));
+            System.out.println("03 OK  相同饱和条件：调用者代跑 vs 池已结束但 Future 仍未完成");
+        } finally {
+            gate.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    private static void reentrantRelease() throws Exception {
+        var lock = new ReentrantLock();
+        var worker = Executors.newSingleThreadExecutor();
+        Callable<Boolean> attempt = () -> {
+            if (!lock.tryLock()) return false;
+            lock.unlock();
+            return true;
+        };
+        try {
+            lock.lock();
+            lock.lock();
+            lock.unlock();
+            check(lock.getHoldCount() == 1 && !worker.submit(attempt).get());
+            lock.unlock();
+            check(worker.submit(attempt).get());
+            System.out.println("35 OK  重入两次后，仅最后一次释放才让其他线程获得锁");
+        } finally {
+            while (lock.isHeldByCurrentThread()) lock.unlock();
+            worker.shutdownNow();
+        }
+    }
+
     private static void concurrentUpdates() throws Exception {
         var map = new ConcurrentHashMap<String, Integer>();
         var barrier = new CyclicBarrier(2);
@@ -101,9 +128,10 @@ public final class JavaLab {
     }
 
     public static void main(String[] args) throws Exception {
-        mutableKey();
         reusedThread();
         admission();
+        silentRejection();
         concurrentUpdates();
+        reentrantRelease();
     }
 }

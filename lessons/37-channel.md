@@ -6,6 +6,8 @@
 
 支付成功时页面恰好 STOP，`tryEmit` 返回 true，回来却没有提示。成功的意思到底是“接受本次调用”，还是“某人处理完”？这是选择事件机制的第一道题。
 
+> **源码范围**：kotlinx.coroutines 1.10.2。
+
 ## 先走调用链
 
 ```text
@@ -81,6 +83,36 @@ override fun trySend(element: E): ChannelResult<Unit> {
 Channel 中同一元素通常交给一个接收者，而 SharedFlow 面向多个订阅者。容量 0 的 rendezvous 没有普通缓存；无接收者时 trySend 失败，调用者仍拥有该元素，不能指望 onUndeliveredElement 帮所有失败路径收尾。即便接收成功，处理者也可能在落库前取消。Java 的 BlockingQueue.take 阻塞线程，协程 receive 允许挂起，这个差别不能靠接口名看出来。
 
 选择表：只看最新结果用 StateFlow；瞬时多方通知用 SharedFlow；竞争领取工作可用 Channel；必须跨进程死亡恢复的操作用持久记录、幂等 ID 和确认状态，流只是唤醒订阅者。
+
+### trySend 失败后重试，究竟应该等还是直接停？
+
+**源码 · kotlinx-coroutines-core-jvm:1.10.2**　`co!commonMain/channels/BufferedChannel.kt:197-207`
+
+```kotlin
+// 导读：本版本把成功、当前无法立即投递、通道已经关闭分别编码。只判断 isFailure 会把临时背压和永久关闭混在一起。
+    onRendezvousOrBuffered = { success(Unit) },
+    // On suspension, the `INTERRUPTED_SEND` token has been installed,
+    // and this `trySend(e)` must fail. According to the contract,
+    // we do not need to call the [onUndeliveredElement] handler.
+    onSuspend = { segm, _ ->
+        segm.onSlotCleaned()
+        failure()
+    },
+    // If the channel is closed, return the corresponding result.
+    onClosed = { closed(sendException) }
+)
+```
+
+手推 `Channel<Int>(capacity = 1)`，默认溢出策略，无并发接收者：
+
+| 操作 | 结果 | 通道里还能取什么 |
+|---|---|---|
+| `trySend(7)` | 成功 | 7 |
+| `trySend(8)` | 失败但未关闭 | 仍然是 7，8 未移交 |
+| `close()` 再 `trySend(9)` | 失败且已关闭 | 7 仍可被消费 |
+| 第一次与第二次 `receiveCatching` | 先得到 7，再观察关闭 | 空 |
+
+把普通关闭改成取消，就不能靠排空这条路径交接剩余资源。把数据结构改成 `MutableSharedFlow(replay=0, extraBufferCapacity=1)`，无人订阅时两次 tryEmit 又都可能返回 true，未来订阅者却收不到它们。实验先让接收端确定不存在，再投递，比用随机 delay 更能排除时序干扰。
 
 ## 设计模式与取舍
 

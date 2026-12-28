@@ -6,6 +6,8 @@
 
 旋转后两个组件都去取同一个恢复 key，后者为什么拿不到？SavedStateRegistry 的 consume 更接近领取一次信封，不是对可反复查的数据库做 get。
 
+> **源码范围**：SavedState 1.2.0、Activity 1.9.3、Lifecycle 测试库 2.8.7。恢复、结果交付与测试状态推进分开观察。
+
 ## 先走调用链
 
 ```text
@@ -93,6 +95,47 @@ suspend fun setCurrentState(state: Lifecycle.State) {
 ```
 
 测试分两层：纯事件门控用 TestLifecycleOwner 和可控 Registry；保存恢复需真正带 registry 的测试 owner 或 Activity 重建。依次注册、启动、离开、投结果、再启动、销毁，断言回调次数和宿主身份。Java 用 LifecycleRegistry 同样可驱动事件，注意线程限制。
+
+### 恢复出来但这次还没消费的 K，下一次重建会丢吗？
+
+**源码 · savedstate:1.2.0**　`ss!androidx/savedstate/SavedStateRegistry.kt:238-243`
+
+```kotlin
+// 导读：performSave 先把未消费的 restoredState 复制到临时组件 Bundle，再遍历当前已注册的保存提供者。
+fun performSave(outBundle: Bundle) {
+    val components = Bundle()
+    if (restoredState != null) {
+        components.putAll(restoredState)
+    }
+    val it: Iterator<Map.Entry<String, SavedStateProvider>> =
+```
+
+假设上一轮保存 `K → 7`，这轮整个页面没展开详情。对照同一次正常保存的三个分支：
+
+| 本轮对 K 做了什么 | 复制旧恢复区之后 | 再运行当前 providers 后 |
+|---|---|---|
+| 没消费，没注册 | 7 | 仍是 7 |
+| 已消费，没有重新提供 | 无 | 无 |
+| 没消费，新 provider 返回 9 | 7 | 同名槽被这次保存的 9 覆盖 |
+
+“消费一次”仅对这一份恢复区成立；它不意味着尚未领取时必须在下一次保存中丢弃。也不是永久存储，宿主根本没保存或任务被移除时不能套表。
+
+**源码 · lifecycle-runtime-testing:2.8.7**　`lct!androidx/lifecycle/testing/TestLifecycleOwner.kt:68-76`
+
+```kotlin
+// 导读：测试 owner 的同步属性访问用 runBlocking。若调度器必须由当前被阻塞的测试线程推进，就可能卡在测试而非业务逻辑。
+public var currentState: Lifecycle.State
+    get() = runBlocking(coroutineDispatcher) {
+        lifecycleRegistry.currentState
+    }
+    set(value) {
+        runBlocking(coroutineDispatcher) {
+            lifecycleRegistry.currentState = value
+        }
+    }
+```
+
+在使用受控 dispatcher 的挂起测试里优先考虑上文的 `setCurrentState` 挂起入口并正确推进调度器。要验证表中三条路径，必须实际携带 SavedStateRegistry 做两轮保存与恢复；只推进 Lifecycle 并不检验快照。
 
 ## 设计模式与取舍
 

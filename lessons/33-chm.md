@@ -1,10 +1,12 @@
 # 33 · ConcurrentHashMap 读写：为什么空桶 CAS，非空桶还要锁
 
-← [01 HashMap：原来的 key 为什么找不到了](01-hash-map.md) · [内容目录](../CONTENTS.md) · [34 ConcurrentHashMap 扩容与计算：迁移时读者去哪找](34-chm-transfer.md) →
+← [01 HashMap：碰撞、树化、扩容与消失的 key](01-hash-map.md) · [内容目录](../CONTENTS.md) · [34 ConcurrentHashMap 扩容与计算：迁移时读者去哪找](34-chm-transfer.md) →
 
 > **本课目标**：沿同桶竞争手推可见性、线性化点和复合操作。在仓库根目录运行 `python3 tools/study.py show 33` 可阅读下列片段的上下文。[版本与摘录规则](../SOURCES.md)
 
 从第 01 课的 HashMap 过来，先别背“CAS + synchronized”。假设两条下载线程维护 `url → 完成次数`。换了 ConcurrentHashMap，为什么 2 万次加一仍可能只得到 1 万多？先找**单次发布点**，再看业务到底做了几次操作。
+
+> **源码范围**：Android SDK 35 rev 1。读的是 libcore 的桶级协调实现，不是早期 Segment 分段锁。
 
 ## 先走调用链
 
@@ -159,6 +161,84 @@ counts.merge(id, 1) { old, delta -> old + delta }
 
 Java 可写 `counts.merge(id, 1, Integer::sum)`。高频统计也可 `computeIfAbsent` 建 LongAdder 后 increment，代价是并发 sum 不是严格瞬时快照，且若映射可被删除，计数可能落在已脱离表的旧对象上。余额扣减、跨账户转账不能因此省去事务。Kotlin 的 `getOrPut` 还需看静态接收者类型；不要把 lambda 只求值一次当通用保证。
 
+### TreeBin 的两套链接：写者调整红黑树时，读者究竟查哪一条？
+
+不要把第 01 课的 `HashMap.TreeNode` 直接画进这里。SDK 35 的 ConcurrentHashMap 普通槽可指向首个 Node；树槽指向一个 **TreeBin 管理节点**。它通过 `root` 找树，通过 `first` 找同一批 TreeNode 的链。`synchronized(f)` 协调桶写者，`lockState` 另行协调树读和涉及树形变动的操作。
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!java/util/concurrent/ConcurrentHashMap.java:2671-2679`
+
+```java
+// 导读：表还小，先请求 tryPresize；否则锁桶并复核槽身份。参数 n 左移一位是预估输入，不是对最终实际容量的一次性赋值。
+private final void treeifyBin(Node<K,V>[] tab, int index) {
+    Node<K,V> b; int n;
+    if (tab != null) {
+        if ((n = tab.length) < MIN_TREEIFY_CAPACITY)
+            tryPresize(n << 1);
+        else if ((b = tabAt(tab, index)) != null && b.hash >= 0) {
+            synchronized (b) {
+                if (tabAt(tab, index) == b) {
+                    TreeNode<K,V> hd = null, tl = null;
+```
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!java/util/concurrent/ConcurrentHashMap.java:2680-2691`
+
+```java
+// 导读：复制为带 prev/next 的 TreeNode，完成后把新 TreeBin 放到原槽。只有这个桶换了表示。
+    for (Node<K,V> e = b; e != null; e = e.next) {
+        TreeNode<K,V> p =
+            new TreeNode<K,V>(e.hash, e.key, e.val,
+                              null, null);
+        if ((p.prev = tl) == null)
+            hd = p;
+        else
+            tl.next = p;
+        tl = p;
+    }
+    setTabAt(tab, index, new TreeBin<K,V>(hd));
+}
+```
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!java/util/concurrent/ConcurrentHashMap.java:2898-2917`
+
+```java
+// 导读：发现等待写者或已有写者时沿 first 链比较，否则用 CAS 增加读计数。最后一个读者撤出时可能唤醒等候的写者。
+for (Node<K,V> e = first; e != null; ) {
+    int s; K ek;
+    if (((s = lockState) & (WAITER|WRITER)) != 0) {
+        if (e.hash == h &&
+            ((ek = e.key) == k || (ek != null && k.equals(ek))))
+            return e;
+        e = e.next;
+    }
+    else if (U.compareAndSetInt(this, LOCKSTATE, s,
+                                 s + READER)) {
+        TreeNode<K,V> r, p;
+        try {
+            p = ((r = root) == null ? null :
+                 r.findTreeNode(h, k, null));
+        } finally {
+            Thread w;
+            if (U.getAndAddInt(this, LOCKSTATE, -READER) ==
+                (READER|WAITER) && (w = waiter) != null)
+                LockSupport.unpark(w);
+        }
+```
+
+```mermaid
+flowchart TD
+    A["槽中的 TreeBin"] --> B{"有 WRITER 或 WAITER 吗"}
+    B -->|有| C["沿 first 和 next 核对 hash 与 key"]
+    C -->|尚未命中且有后继| B
+    B -->|无| D{"CAS 增加 READER 成功吗"}
+    D -->|否| B
+    D -->|是| E["从 root 进入树查找"]
+    E --> F["finally 退出读状态，必要时唤醒写者"]
+```
+
+举例：R1 正借用树结构，W 正等待改树。此时 R2 到来，若它无条件加入读者，持续的读流会拉长 W 等待；本实现看见 WAITER 可以沿链检查节点。读到一半状态也可能改变，循环会重判。这种退路牺牲某次查找的比较次数，避免普通读取为树调整长期排队。它不是“整张表没有同步”，更不是对任何输入都保证 O(log m)。
+
+**和 HashMap 逐行对照**：普通 put 在 CHM 的链表分支将 `binCount` 从 1 算起，到 1067 行比较 `>= TREEIFY_THRESHOLD`；HashMap 从 0 开始，在追加处比较 `>= TREEIFY_THRESHOLD-1`。两种代码数字不一样，已有 8 个互不相等的节点再追加一个时却都能触发这次检查。不要照搬第 01 课里小表恰好翻两轮的时间线，CHM 调的是 `tryPresize`。
+
 ## 设计模式与取舍
 
 这里是按桶协调与乐观发布，不是整张表 lock-free。特殊节点用多态 find 隐藏树与迁移细节。关键取舍是把昂贵的全表一致性从常见单键路径拿走。
@@ -180,4 +260,4 @@ Java 可写 `counts.merge(id, 1, Integer::sum)`。高频统计也可 `computeIfA
 - **无全局锁与无锁**：同桶更新可阻塞；get 不获取同一个监视器不代表整个算法 wait-free。
 - **验证**：运行 [并发实验](../labs/README.md)，用两道线程同步点固定“都读到旧值才写”，再换成 merge。线上排障按真实 key 分布对比单热点与均匀负载的 p99，不能只测随机 key。
 
-[闭卷练习 33](../exercises/33-chm.md) · ← [01 HashMap：原来的 key 为什么找不到了](01-hash-map.md) · [内容目录](../CONTENTS.md) · [34 ConcurrentHashMap 扩容与计算：迁移时读者去哪找](34-chm-transfer.md) →
+[闭卷练习 33](../exercises/33-chm.md) · ← [01 HashMap：碰撞、树化、扩容与消失的 key](01-hash-map.md) · [内容目录](../CONTENTS.md) · [34 ConcurrentHashMap 扩容与计算：迁移时读者去哪找](34-chm-transfer.md) →

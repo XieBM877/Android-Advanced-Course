@@ -6,6 +6,8 @@
 
 回退栈里的 Fragment 实例没变，旧 binding 却崩了。Fragment 和它的一轮 View 有不同的终点；外部页面返回的结果也未必在原来的 View 上消费。
 
+> **源码范围**：Fragment 1.5.4、Activity 1.9.3。两个库分别解释 View 与结果接收者的寿命，不假定两者共用一个 owner。
+
 ## 先走调用链
 
 ```text
@@ -95,6 +97,38 @@ if (callbackAndContract?.callback != null && launchedKeys.contains(key)) {
 ```
 
 `ActivityResultRegistry.kt:120–124` 在 STOP 移除当前 callback，DESTROY 注销。Fragment 的 `registerForActivityResult` 通常应在初始化阶段无条件、以稳定顺序注册，而不是点击时才注册。返回后优先把数据交给状态层，不闭包捕获 V1。Java 和 Kotlin 都把输入输出转换交给 ActivityResultContract，注册时机和启动时机是两件事。
+
+### 销毁 View 时，三个“失效时刻”并不重合
+
+**源码 · fragment:1.5.4**　`fr!androidx/fragment/app/Fragment.java:375-381`
+
+```java
+// 导读：getter 先检查字段是否为 null，不是检查 lifecycle 是否已 DESTROYED。能取得 owner 和还能向它渲染是两回事。
+public LifecycleOwner getViewLifecycleOwner() {
+    if (mViewLifecycleOwner == null) {
+        throw new IllegalStateException("Can't access the Fragment View's LifecycleOwner when "
+                + "getView() is null i.e., before onCreateView() or after onDestroyView()");
+    }
+    return mViewLifecycleOwner;
+}
+```
+
+**源码 · activity:1.9.3**　`ac!androidx/activity/result/ActivityResultRegistry.kt:120-126`
+
+```kotlin
+// 导读：这是 Activity 1.9.3 带 owner 的注册路径：停止先撤可交付回调，销毁才注销注册。不要把它等同于 Fragment 1.5.4 的 View 字段清空。
+    } else if (Lifecycle.Event.ON_STOP == event) {
+        keyToCallback.remove(key)
+    } else if (Lifecycle.Event.ON_DESTROY == event) {
+        unregister(key)
+    }
+}
+lifecycleContainer.addObserver(observer)
+```
+
+沿本课前两段 Fragment 源码检查同一次销毁：先通知旧 View owner 为 DESTROYED，再执行 `onDestroyView()`，等该方法退出后管理器才清空自身字段。因此在 `onDestroyView` 内仍可能成功读到已经结束的 owner；在之后迟到的回调里再读，可能遇到异常，也可能拿到**新一轮** View 的 owner。后一种更隐蔽：代码不崩，却把旧请求画到了新页面。
+
+把结果交给稳定状态持有者，关联用户输入的业务 ID；只让当前 View 在可用窗口收集。原始 View 引用、观察注册和业务请求要分别记录，靠 `_binding != null` 只能说明存在一份绑定，无法证明它是发起请求的那份。
 
 ## 设计模式与取舍
 

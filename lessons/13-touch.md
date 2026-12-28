@@ -6,6 +6,8 @@
 
 子按钮收到了 DOWN，却没有等到 UP。它不一定丢了事件：父容器可能在 MOVE 判断出拖动，给原目标发送了 CANCEL。先限定单指、普通触控、不涉及系统返回手势。
 
+> **源码范围**：Android SDK 35 rev 1。
+
 ## 先走调用链
 
 ```text
@@ -93,6 +95,35 @@ if (cancel || oldAction == MotionEvent.ACTION_CANCEL) {
 一次轨迹：DOWN 子接住；MOVE1 在阈值内交子；MOVE2 父首次拦截，旧子收到 CANCEL；MOVE3、UP 没有子目标，由父作为普通 View 处理。**不要假设触发拦截的同一个 MOVE2 还会原样再进父 onTouchEvent。** 父可在拦截判断时存下起点。子在 CANCEL 必须清除按压、拖拽和长按定时器。
 
 普通无变换路径 `ViewGroup.java:3123–3129` 对事件做偏移：父坐标 x=80，scrollX=10，child.left=30，子局部 x=60。遇到矩阵变换或多指拆分还有其他分支。Kotlin 的触摸 listener 返回 true 和 Java 一样表示消费，非空 listener 并不必然拦掉 onTouchEvent。
+
+### 按下时命中的控件，为什么下一次 MOVE 不再按坐标重新挑选？
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!android/view/ViewGroup.java:2750-2753`
+
+```java
+// 导读：候选命中范围后还要实际派发并被处理，才进入记录目标的成功分支。被触到和拿到整段手势是两步。
+resetCancelNextUpFlag(child);
+if (dispatchTransformedTouchEvent(ev, false, child, idBitsToAssign)) {
+    // Child wants to receive touch within its bounds.
+    mLastTouchDownTime = ev.getDownTime();
+```
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!android/view/ViewGroup.java:3123-3129`
+
+```java
+// 导读：无矩阵变换、可复用原事件时，向下派发前换成本地坐标，回来后再还原。
+final float offsetX = mScrollX - child.mLeft;
+final float offsetY = mScrollY - child.mTop;
+event.offsetLocation(offsetX, offsetY);
+
+handled = child.dispatchTouchEvent(event);
+
+event.offsetLocation(-offsetX, -offsetY);
+```
+
+按单指、无额外变换推演：父坐标 x=80、父滚动量 10、子左边界 30，子收到 x=60。手指移到父坐标 150，即便已经离开子控件矩形，只要没有拦截或取消，已有目标仍可能收到局部 x=130 的 MOVE。**目标归属**与**当前位置是否仍算一次有效点击**由不同代码判断。孩子可以取消 pressed 而仍是当前分发目标。
+
+若异步记录轨迹，不要保留这个会被还原且可能回收的原始 MotionEvent 引用。记录当场取出的 `pointerId`、坐标和 action；需要复制事件时还须负责归还。第二根手指加入后 index 可变化，身份用 pointerId 跟踪，不要把单指例子当多指策略。
 
 ## 设计模式与取舍
 

@@ -14,4 +14,8 @@
 
 接收广播后要在有网络时可靠同步，怎么分工？
 
+## 4. 交接失败
+
+goAsync 返回后线程池同步拒绝，worker 的 finally 能及时 finish 吗？
+
 [回讲义](../lessons/14-components.md) · 做完再看 [独立答案](../answers/14-components.md)

@@ -14,4 +14,8 @@
 
 页面关闭后仍显示网络错误，怎样排查？
 
+## 4. 取消发生在交付前
+
+普通 Call 使用自定义 executor。解析已完成、交付 Runnable 仍在等待，随后取消并放行，一定收到 onResponse 吗？
+
 [回讲义](../lessons/48-retrofit-suspend.md) · 做完再看 [独立答案](../answers/48-retrofit-suspend.md)

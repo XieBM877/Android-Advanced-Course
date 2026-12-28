@@ -64,5 +64,19 @@
     "files": {
       "flag_values/cp1a/RELEASE_PACKAGE_MESSAGEQUEUE_IMPLEMENTATION.textproto": "c8001b1a429ffee0495a9418fde077f2d83335ad946d818a2340f87527e04815"
     }
+  },
+  "jdk7": {
+    "project": "openjdk/jdk7u",
+    "commit": "9fb52579b13d1026507dffaca1a8657fc79d18d9",
+    "files": {
+      "jdk/src/share/classes/java/util/HashMap.java": "9986060be703f39c0057d7c9a4e3a1c84ba6f907069968bf7379e6e72e53910a"
+    }
+  },
+  "jdk8": {
+    "project": "openjdk/jdk8u",
+    "commit": "d4b472ff937883b62f26a39c9ddf72f07f9dfff8",
+    "files": {
+      "jdk/src/share/classes/java/util/HashMap.java": "99bc29f1b15d98f14e039a6108ccfe978044187246d5c4a2463605c2d989350a"
+    }
   }
 }

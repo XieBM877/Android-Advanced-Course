@@ -6,6 +6,8 @@
 
 一个请求到首字节用了 900 ms，body 读完又花两秒。DNS、建连、TLS、服务器处理、缓冲和业务解析，哪一步值得优化？不要从一个总时间猜瓶颈。
 
+> **源码范围**：OkHttp 4.10.0、Okio 3.0.0。分开观察建连与正文读取，这不是两个连续的必经网络事件。
+
 ## 先走调用链
 
 ```text
@@ -87,6 +89,49 @@ internal inline fun RealBufferedSource.commonRequest(byteCount: Long): Boolean {
 ```
 
 例如缓冲已有 6 字节，解析一个 8 字节头，request(8) 可以从下游多读一段而不只是 2 字节。之后同一缓冲的读取未必需要另一轮 socket 调用。反过来，解析器无上限地要求整份正文仍可能占满内存。Java try-with-resources 与 Kotlin use 都应覆盖异常路径。分段传输降低频繁分配，却不能自动限制应用把所有段拼成一个大 String。
+
+### 头部需要 8 字节，流在第 6 字节结束：失败时数据还在哪里？
+
+**源码 · okio-jvm:3.0.0**　`io!commonMain/okio/internal/-RealBufferedSource.kt:47-54`
+
+```kotlin
+// 导读：exhausted 在内存空时可能继续向下读；require 则在 request 不足时主动抛出 EOFException。它们都不只是查看一个布尔字段。
+internal inline fun RealBufferedSource.commonExhausted(): Boolean {
+  check(!closed) { "closed" }
+  return buffer.exhausted() && source.read(buffer, Segment.SIZE.toLong()) == -1L
+}
+
+internal inline fun RealBufferedSource.commonRequire(byteCount: Long) {
+  if (!request(byteCount)) throw EOFException()
+}
+```
+
+**源码 · okio-jvm:3.0.0**　`io!commonMain/okio/internal/-RealBufferedSource.kt:142-152`
+
+```kotlin
+// 导读：注意这里特指目标是 Buffer 的 readFully 重载。在 EOF 路径，会先把剩余缓冲全部移进目标，再把异常抛出去。
+internal inline fun RealBufferedSource.commonReadFully(sink: Buffer, byteCount: Long) {
+  try {
+    require(byteCount)
+  } catch (e: EOFException) {
+    // The underlying source is exhausted. Copy the bytes we got before rethrowing.
+    sink.writeAll(buffer)
+    throw e
+  }
+
+  buffer.readFully(sink, byteCount)
+}
+```
+
+用三份相同的独立输入，底层总共只有 6 字节：
+
+| 调用 | 结果 | 失败后已读入的字节 |
+|---|---|---|
+| `request(8)` | false | 保留在源缓冲中 |
+| `require(8)` | 抛 EOFException | 同样保留在源缓冲中 |
+| `readFully(target,8)` | 抛 EOFException | 这个重载把 6 字节转到 target |
+
+所以“调用失败”不等于“双方缓冲都未改变”。若协议不允许消费半个头，先确认长度再按字段读取；若是分块落盘，记录实际接受量与校验状态再决定是否续传。`exhausted()` 也可能在下游等待，不能把它放在主线程当无阻塞轮询。用 [Okio 实验](../labs/KotlinLab.kt) 对照三个调用，不经过 socket。
 
 ## 设计模式与取舍
 

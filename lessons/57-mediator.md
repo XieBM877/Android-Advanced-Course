@@ -6,6 +6,8 @@
 
 下拉刷新后第二页偶尔缺一段数据，网络返回却正常。先看服务器游标和本地行是不是同一批提交：写了新游标但没写入行，下一次就会永远跨过那一页。
 
+> **源码范围**：Paging 3.3.2。
+
 ## 先走调用链
 
 ```text
@@ -73,6 +75,53 @@ if (loadResult.endOfPaginationReached) {
 教学提交协议：令分区 `p=(account,query,sort)`，请求携带刷新代次 g、所用游标 C1。事务内确认当前代次仍是 g，且 APPEND 的前置游标仍是 C1；再按稳定业务 ID 合并行、写入 C2。若已经是 C2，可能另一次重放先成功，应重新判断，不重复推进。新旧请求都查同一个词时，只比较 query 不够。网络放在事务外，避免占着写连接等待远端。
 
 刷新不要在发出 HTTP 之前就删掉离线数据。成功拿到合法新页再在同一事务替换该分区。游标是否终止按服务协议，不要假设空列表必定无下一页；对游标不前进设置保护与观测。Java 异步适配与 Kotlin suspend 均需定义取消和提交边界。
+
+### 刷新尚未完成，用户已滑到底：APPEND 是被拒绝还是排队？
+
+**源码 · paging-common-android:3.3.2**　`pg!commonMain/androidx/paging/RemoteMediatorAccessor.kt:182-190`
+
+```kotlin
+// 导读：对需要先 REFRESH 的非刷新请求，能够先放进 pendingRequests 再返回 false。这个 false 是此刻不启动，不代表没有记录需求。
+val blockState = blockStates[loadType.ordinal]
+// If blocked on REFRESH, queue up the request, but don't trigger yet. In cases where
+// REFRESH returns endOfPaginationReached, we need to cancel the request. However, we
+// need to queue up this request because it's possible REFRESH may not trigger
+// invalidation even if it succeeds!
+if (blockState == REQUIRES_REFRESH && loadType != LoadType.REFRESH) {
+    pendingRequests.add(PendingRequest(loadType, pagingState))
+    return false
+}
+```
+
+**源码 · paging-common-android:3.3.2**　`pg!commonMain/androidx/paging/RemoteMediatorAccessor.kt:341-356`
+
+```kotlin
+// 导读：若远端表明已到尽头，清理待办；否则解除边界阻塞，再查看是否还需要继续边界加载。
+    it.clearPendingRequests()
+} else {
+    // Update block state for boundary requests now that we can
+    // handle them if they required refresh.
+    it.setBlockState(LoadType.PREPEND, UNBLOCKED)
+    it.setBlockState(LoadType.APPEND, UNBLOCKED)
+}
+
+// clean their errors
+it.setError(LoadType.PREPEND, null)
+it.setError(LoadType.APPEND, null)
+
+// If there is a pending boundary, trigger its launch, allowing
+// out-of-date requests in the case where queued requests were
+// from previous generation. See b/176855944.
+it.getPendingBoundary() != null
+```
+
+把时序固定为已有本地旧页、`LAUNCH_INITIAL_REFRESH`、刷新中出现一次追加需求。假设该请求已通过去重等前置判断：
+
+- 刷新成功、已到末尾：先前的“滑到底”是针对旧快照，不应再用旧游标无条件请求下一页。
+- 刷新成功、仍有更多：边界可以重新获得执行资格。执行时要重查当前分区的游标和代次，不能认为排队时的列表末项仍是现在的末项。
+- 首次强制刷新失败：不能据旧列表仍在展示就当刷新成功。要区分 mediator 的失败状态与数据库现有数据，并按实际门控处理重试。
+
+把记录需求、获得执行资格和拿到可提交结果分成三个里程碑，能解释为什么一次滚动可能有零次、一次或延后的请求。
 
 ## 设计模式与取舍
 

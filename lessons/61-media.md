@@ -6,6 +6,8 @@
 
 按钮已经显示“暂停”，耳机里却没声音。播放意愿、准备程度与当前是否真正处于播放状态不是一个布尔量。再加一层：应用看到的状态和播放线程完成资源释放也可能不在同一时刻。
 
+> **源码范围**：Media3 ExoPlayer 1.1.0。
+
 ## 先走调用链
 
 ```text
@@ -84,6 +86,57 @@ if (!internalPlayer.release()) {
 ```
 
 页面播放器和由媒体服务持有的长寿命会话要分开设计。前者离开可按产品策略停止并释放，后者不应因一次旋转就误杀整个播放会话。页面需解绑视图与监听器；服务负责最终 release。Java listener 或 Kotlin Flow 要把观察操作调度到指定线程。
+
+### 为什么收到了准备状态变化，却没收到 onIsPlayingChanged？
+
+**源码 · media3-exoplayer:1.1.0**　`media!androidx/media3/exoplayer/ExoPlayerImpl.java:2084-2095`
+
+```java
+// 导读：准备状态和播放意愿有各自的变化判断，一项变化不要求另一项也变化。
+if (playbackStateChanged) {
+  listeners.queueEvent(
+      Player.EVENT_PLAYBACK_STATE_CHANGED,
+      listener -> listener.onPlaybackStateChanged(newPlaybackInfo.playbackState));
+}
+if (playWhenReadyChanged) {
+  listeners.queueEvent(
+      Player.EVENT_PLAY_WHEN_READY_CHANGED,
+      listener ->
+          listener.onPlayWhenReadyChanged(
+              newPlaybackInfo.playWhenReady, playWhenReadyChangeReason));
+}
+```
+
+**源码 · media3-exoplayer:1.1.0**　`media!androidx/media3/exoplayer/ExoPlayerImpl.java:2096-2108`
+
+```java
+// 导读：抑制原因及最终 isPlaying 分别比较前后快照。这里做的是按变化排入通知，不是每次状态刷新都广播全部属性。
+if (previousPlaybackInfo.playbackSuppressionReason
+    != newPlaybackInfo.playbackSuppressionReason) {
+  listeners.queueEvent(
+      Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED,
+      listener ->
+          listener.onPlaybackSuppressionReasonChanged(
+              newPlaybackInfo.playbackSuppressionReason));
+}
+if (previousPlaybackInfo.isPlaying() != newPlaybackInfo.isPlaying()) {
+  listeners.queueEvent(
+      Player.EVENT_IS_PLAYING_CHANGED,
+      listener -> listener.onIsPlayingChanged(newPlaybackInfo.isPlaying()));
+}
+```
+
+把一次切源过程拆成相邻快照。假设下表每一步都形成独立的状态更新，只看 isPlaying 这一项：
+
+| 步骤 | 播放状态 | 意愿 | 受抑制 | isPlaying / 是否改变 |
+|---|---|---|---|---|
+| 初始 | BUFFERING | false | 否 | false，作为基准 |
+| 点击播放 | BUFFERING | true | 否 | false，未变 |
+| 缓冲完成 | READY | true | 否 | true，改变 |
+| 出现抑制 | READY | true | 是 | false，改变 |
+| 此时再暂停 | READY | false | 是 | false，未变 |
+
+所以只监听 isPlaying 并不能重建“用户有没有点暂停”。加载提示看准备和加载状态，控制按钮区分意图与限制，实际播放统计还需说明采样口径。若业务要精确区分手动与策略暂停，还需保留原因，而非把 false 一律算作用户操作。
 
 ## 设计模式与取舍
 

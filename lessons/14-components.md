@@ -6,6 +6,8 @@
 
 把网络请求从 Activity 搬进 Service，界面还是卡。组件类型决定**系统如何找到你**，不自动决定某个方法跑在后台。对比同一应用进程的三条典型路径。
 
+> **源码范围**：Android SDK 35 rev 1。只对比各自标出的系统入口，不把所有回调归为同一线程。
+
 ## 先走调用链
 
 ```text
@@ -75,6 +77,28 @@ try {
 ```
 
 Provider 的 `attachInfo` 在第 11 课安装阶段调用 `onCreate`。普通本地查询可能直接运行于调用线程，跨进程调用则可能在 Provider 进程的不同 Binder 线程并发进入。调用方主线程做同步远程查询仍可能阻塞。共享缓存需要并发策略，返回的 Cursor 由使用方关闭。
+
+### goAsync 拿走的究竟是什么？
+
+将 `BroadcastReceiver.goAsync()` 与框架调用 `onReceive` 返回后的这几行连读。假设 `data` 是本次分发的 PendingResult，先前已通过 `setPendingResult(data)` 放入接收器。
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!android/app/ActivityThread.java:4786-4789`
+
+```java
+// 导读：同步分支返回时若凭据仍在，框架代为 finish。goAsync 清空的正是这里检查的槽。
+    if (receiver.getPendingResult() != null) {
+        data.finish();
+    }
+}
+```
+
+| 路径 | onReceive 返回时的槽 | 谁负责本次正常完成 |
+|---|---|---|
+| 同步处理，不调 goAsync | 仍持有 data | 框架 |
+| goAsync 后成功提交给 worker | 空 | worker 在 finally 中完成 |
+| goAsync 后执行器拒绝 | 空 | 尚未交接成功，接收器在拒绝路径收尾 |
+
+容易漏掉的是第三行：即使 worker 写了完美的 finally，任务没开始就永远执行不到。若用第 03 课的静默丢弃策略，甚至可能没有异常供调用者识别。选择有明确接受或拒绝信号的执行方式，并为这一份凭据指定唯一的完成方。若等待的是下一次联网，把责任交给可持久化工作，而不是一直握着广播凭据。
 
 ## 设计模式与取舍
 

@@ -14,4 +14,8 @@
 
 按 owner、Job、Call、异常类型、最终 UI 提交建立记录。检查是否吞掉 CancellationException、是否切到其他长寿命 scope，以及旧结果是否仍有提交资格。取消并非网络失败提示。
 
+## 4. 取消发生在交付前
+
+不一定。3.0.0 默认 executor 包装器在运行时复查 delegate.isCanceled，可改为通知取消失败。这与 suspend 的 continuation 交付路径不同。
+
 **自评**：每题 2 分，现象和推导各 1 分。开放题可有其他实现，必须说明如何验证。

@@ -10,7 +10,7 @@
 
 **验收**：两条线程同时更新同一个 key，哪一步决定胜负？
 
-- [01 · HashMap：原来的 key 为什么找不到了](lessons/01-hash-map.md)
+- [01 · HashMap：碰撞、树化、扩容与消失的 key](lessons/01-hash-map.md)
 - [33 · ConcurrentHashMap 读写：为什么空桶 CAS，非空桶还要锁](lessons/33-chm.md)
 - [34 · ConcurrentHashMap 扩容与计算：迁移时读者去哪找](lessons/34-chm-transfer.md)
 - [02 · ThreadLocal：同一个 key，为什么读到别人的请求](lessons/02-thread-local.md)

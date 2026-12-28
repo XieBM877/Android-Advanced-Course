@@ -6,6 +6,8 @@
 
 只修改一行不符合 WHERE 条件的数据，为什么列表查询仍执行了？Room 的可观察查询先收到“相关表可能变了”，再重新跑 SQL。它没有直接收到一个已经算好的行级 diff。
 
+> **源码范围**：Room 2.7.2。运行库入口不是业务项目生成的 DAO 实现。
+
 ## 先走调用链
 
 ```text
@@ -83,6 +85,43 @@ return invalidatedTableIds
 ```
 
 把连续三次写入和一次慢查询放在时间线上，`conflate` 允许合并待处理通知；不要以发射次数做收费记账。这里选取 Room 2.7.2 的一条 runtime 路径，Java DAO 返回 LiveData、其他 driver 或旧版生成器可走不同入口；具体项目先从生成的 DAO 实现反查，不要在接口里找实现体。
+
+### 失效表名是怎样从一组版本数字里算出来的？
+
+**源码 · room-runtime-android:2.7.2**　`room!commonMain/androidx/room/InvalidationTracker.kt:236-253`
+
+```kotlin
+// 导读：首轮没有旧版本向量，走初始信号分支；以后只比较订阅集合涉及的表下标，再把新的版本向量留作下轮基准。
+var currentVersions: IntArray? = null
+observedTableVersions.collect { newVersions ->
+    if (currentVersions == null) {
+        // Initial invalidation of all tables, to kick-start the flow
+        if (emitInitialState) {
+            emit(resolvedTableNames.toSet())
+        }
+    } else {
+        val invalidatedTablesNames =
+            resolvedTableNames.filterIndexed { i, _ ->
+                checkNotNull(currentVersions)[tableIds[i]] !=
+                    newVersions[tableIds[i]]
+            }
+        if (invalidatedTablesNames.isNotEmpty()) {
+            emit(invalidatedTablesNames.toSet())
+        }
+    }
+    currentVersions = newVersions
+```
+
+假定观察 `item` 和 `tag`，为方便演示把版本数组顺序写成 `[item,tag,log]`。以下是假设收集端确实看到了每次版本变化的推演，不是通知频率承诺。
+
+| 前后向量 | 这条订阅收到什么 | 原因 |
+|---|---|---|
+| 无 → `[2,5,0]` | 初始两表 | 上游要求 emitInitialState |
+| `[2,5,0]` → `[2,5,1]` | 不发 | log 不在本次 tableIds 中 |
+| `[2,5,1]` → `[3,5,1]` | item | 即使只改了其他用户的行，也要重查 |
+| `[3,5,1]` → `[4,6,1]` | item 与 tag 的集合 | 一次重查即可读取新的关联结果 |
+
+这也解释了为什么观察两张表的 JOIN 与 UI 分别收集两次再拼接不是同一语义。后者的两个读操作可能位于不同提交之后；要的是同一时刻的关联视图时，应从 SQL 和事务边界保证，而不是只调整 Flow 合并算子。
 
 ## 设计模式与取舍
 

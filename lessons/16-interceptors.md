@@ -6,6 +6,8 @@
 
 两个拦截器 A、B 依次注册，日志是 A 入、B 入、B 出、A 出。这不是两条反向链，而是一条同步调用栈，`proceed` 后面的代码要等下游返回。
 
+> **源码范围**：OkHttp 4.10.0。
+
 ## 先走调用链
 
 ```text
@@ -100,6 +102,32 @@ if (exchange != null) {
 ```
 
 普通应用拦截器可以短路，也可能多次调用 proceed，但再次尝试前要关闭上一份 body，并评估操作是否允许重放。网络拦截器身处一次已建立的交换中，不能拿应用层规则来改目的地或跳过交换。
+
+### 一个调用内为什么外层只包一次，里层却能走两轮？
+
+设 A 为应用拦截器，N 为网络拦截器。第一次网络响应是可跟随的 302，第二次返回 200，两跳都需要网络且无其他重试。重试与重定向控制器在 A 的下游、N 的上游，因此重复的是下游那段，不是从第 0 层重新开始。
+
+```text
+A 入
+  N 入 /old  → N 出 302 → 关闭中间响应体
+  N 入 /new  → N 出 200
+A 出 200
+```
+
+`next.calls == 1` 限的是**一次已建立交换中的链实例**，不是一个 Call 生命周期只允许一次网络访问。每一跳 N 仍只对它拿到的那份 chain 调一次 proceed。若第二跳由可用缓存返回，第二对 N 日志也会消失。
+
+**源码 · okhttp:4.10.0**　`ok!okhttp3/internal/http/RealInterceptorChain.kt:63-67`
+
+```kotlin
+// 导读：withConnectTimeout 返回新 chain，不会就地修改原对象；已有 Exchange 时更不允许在这个扩展点重新定义超时。
+override fun withConnectTimeout(timeout: Int, unit: TimeUnit): Interceptor.Chain {
+  check(exchange == null) { "Timeouts can't be adjusted in a network interceptor" }
+
+  return copy(connectTimeoutMillis = checkDuration("connectTimeout", timeout.toLong(), unit))
+}
+```
+
+例如应用拦截器执行 `chain.withConnectTimeout(2, SECONDS)` 后仍调用原 `chain.proceed(request)`，并没有把修改传下去。要在返回的那份链上继续。把这段拖到 network interceptor 又会撞上非空 exchange 的检查。定位时同时看“注册在哪一层”和“调用的是哪一个对象”。
 
 ## 设计模式与取舍
 

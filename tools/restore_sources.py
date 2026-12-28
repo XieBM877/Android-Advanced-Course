@@ -20,9 +20,14 @@ def artifacts(include_runtime):
         if key in UPSTREAM:
             repo = UPSTREAM[key]
             for name, sha in repo['files'].items():
-                url = (f"https://android.googlesource.com/{repo['project']}/+/"
-                       f"{repo['commit']}/{quote(name)}?format=TEXT")
-                yield Path('upstream') / key / name, sha, url, True
+                if repo['project'].startswith('openjdk/'):
+                    url = f"https://raw.githubusercontent.com/{repo['project']}/{repo['commit']}/{quote(name)}"
+                    encoded = False
+                else:
+                    url = (f"https://android.googlesource.com/{repo['project']}/+/"
+                           f"{repo['commit']}/{quote(name)}?format=TEXT")
+                    encoded = True
+                yield Path('upstream') / key / name, sha, url, encoded
         elif digest:
             try:
                 source_jar(key)

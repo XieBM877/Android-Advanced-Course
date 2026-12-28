@@ -6,6 +6,8 @@
 
 线程 B 已经被 unpark，为什么又睡回去？锁是资源，队列是候场区，唤醒只给重新竞争的资格。先从 JMM 确定哪一次发布让前一线程的修改可见。
 
+> **源码范围**：Android SDK 35 rev 1。这一版的节点状态与入队顺序不能由 JDK 8 的旧版 AQS 图代替。
+
 ## 先走调用链
 
 ```text
@@ -91,6 +93,41 @@ if (tryRelease(arg)) {
 ```
 
 如果甲刚释放，新来的丙可能先抢到非公平锁，乙恢复后只能重试。公平策略也不承诺线程调度绝对公平，尤其无参 tryLock 的语义要单看。Kotlin `withLock` 可替你做 finally，但 Java ReentrantLock 绑定线程，不适合在持有时跨可能换线程的挂起点；协程共享状态还可选择 Mutex 或单线程归约。
+
+### 从 CAS 入队到 park：为什么要先写 prev，最后才补 next？
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!java/util/concurrent/locks/AbstractQueuedSynchronizer.java:696-705`
+
+```java
+// 导读：先让新节点指向观察到的旧尾，以 casTail 决定谁成功排入。失败者会撤销本次 prev 并重试，只有胜者负责接上前驱的 next。
+} else if (pred == null) {          // try to enqueue
+    node.waiter = current;
+    Node t = tail;
+    node.setPrevRelaxed(t);         // avoid unnecessary fence
+    if (t == null)
+        tryInitializeHead();
+    else if (!casTail(t, node))
+        node.setPrevRelaxed(null);  // back out
+    else
+        t.next = node;
+```
+
+假设初始 head=tail=H，乙和丙同时读到 H。乙把 tail 从 H 改成 B，尚未写 H.next；丙拿 H 竞争就会失败，必须以新尾重试。这个瞬间从 tail 沿 prev 已能回到 H，反向却未必能走过来。不能拿某一瞬的 `head.next == null` 直接证明无人等待。
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!java/util/concurrent/locks/AbstractQueuedSynchronizer.java:607-613`
+
+```java
+// 导读：signalNext 清除等待标记并发放许可。它没有把 state 写成“乙已获得锁”，也没把 owner 改成乙。
+private static void signalNext(Node h) {
+    Node s;
+    if (h != null && (s = h.next) != null && s.status != 0) {
+        s.getAndUnsetStatus(WAITING);
+        LockSupport.unpark(s.waiter);
+    }
+}
+```
+
+如果释放刚好发生在乙接上 next 之前，乙尚未完成“标 WAITING、再次验证、再 park”这套动作；它会重新检查获取条件。若丙抢先占有，乙需要等丙之后释放。这个顺序与第 41 课的防丢唤醒有共同原则：**提交等待计划前，要能发现观察窗口中的状态变化。** 但 AQS 节点、LockSupport 许可和 Android eventfd 不是同一种对象。
 
 ## 设计模式与取舍
 

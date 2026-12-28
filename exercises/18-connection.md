@@ -14,4 +14,8 @@
 
 拦截器打印 body.string 后页面解析失败，怎样修复？
 
+## 4. 释放与淘汰
+
+HTTP/2 连接上还有另一个 Call 在用，maxIdleConnections 设为零，本次释放会直接关闭整条连接吗？
+
 [回讲义](../lessons/18-connection.md) · 做完再看 [独立答案](../answers/18-connection.md)

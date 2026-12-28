@@ -6,6 +6,8 @@
 
 网络层写了 `Loading → Data → Data`，UI 可能只画一次 Data。先区分三件事：冷流是否重新执行、生产者是否接受新状态、订阅者何时真的读到它。
 
+> **源码范围**：kotlinx.coroutines 1.10.2。
+
 ## 先走调用链
 
 ```text
@@ -40,7 +42,7 @@ private class SafeFlow<T>(private val block: suspend FlowCollector<T>.() -> Unit
 
 把 `api.load()` 写在 `flow { emit(api.load()) }` 里面，重新收集可能重新发请求。先算好值再放进 flow，重收集只重走发射代码。StateFlow 则有当前值，新订阅者读到的是订阅时可见的最新状态，不是从创建日起的完整历史。
 
-**源码 · kotlinx-coroutines-core-jvm:1.10.2**　`co!commonMain/flow/StateFlow.kt:329-337`
+**源码 · kotlinx-coroutines-core-jvm:1.10.2**　`co!commonMain/flow/StateFlow.kt:329-334`
 
 ```kotlin
 // 导读：expectedState 用于 CAS；相等时可以成功返回却完全不发新通知。
@@ -50,9 +52,6 @@ synchronized(this) {
     if (oldState == newState) return true // Don't do anything if value is not changing, but CAS -> true
     _state.value = newState
     curSequence = sequence
-    if (curSequence and 1 == 0) { // even sequence means quiescent state flow (no ongoing update)
-        curSequence++ // make it odd
-        sequence = curSequence
 ```
 
 修改 `state.value.items` 内部同一列表，再把旧对象或共享该列表的浅 copy 放回去，旧快照已被一起改写。比较时两边一样，等于把“变更前的证据”擦掉。应产生独立不可变快照，如 `state.update { it.copy(items = it.items + row) }`。
@@ -91,6 +90,49 @@ public inline fun <T> MutableStateFlow<T>.update(function: (T) -> T) {
 ```
 
 Java 的 `volatile` 读写也不能让两个 `read + 1 + write` 原子化。Kotlin 的 `update` 解决单个 StateFlow 的原子更新，不协调数据库和另一个状态对象。
+
+### 写者在通知期间又来了一位，谁负责叫醒订阅者？
+
+`_state` 保存最新数据，`sequence` 协调通知，订阅槽只提示需要再读。三个量不能合并成“每个值都有一个排队回调”。
+
+**源码 · kotlinx-coroutines-core-jvm:1.10.2**　`co!commonMain/flow/StateFlow.kt:335-342`
+
+```kotlin
+// 导读：读到偶数的写者把序列变成奇数，承担通知；遇到正在通知的奇数时只加 2 并返回，仍保持奇数。
+if (curSequence and 1 == 0) { // even sequence means quiescent state flow (no ongoing update)
+    curSequence++ // make it odd
+    sequence = curSequence
+} else {
+    // update is already in process, notify it, and return
+    sequence = curSequence + 2 // change sequence to notify, keep it odd
+    return true // updated
+}
+```
+
+**源码 · kotlinx-coroutines-core-jvm:1.10.2**　`co!commonMain/flow/StateFlow.kt:351-365`
+
+```kotlin
+// 导读：在锁外逐槽标记，回锁比较本轮看到的序列。变了就再走一轮，没变才恢复偶数。
+while (true) {
+    // Benign race on element read from array
+    curSlots?.forEach {
+        it?.makePending()
+    }
+    // check if the value was updated again while we were updating the old one
+    synchronized(this) {
+        if (sequence == curSequence) { // nothing changed, we are done
+            sequence = curSequence + 1 // make sequence even again
+            return true // done, updated
+        }
+        // reread everything for the next loop under the lock
+        curSequence = sequence
+        curSlots = slots
+    }
+```
+
+手推一次：从 `sequence=0` 开始，A 写入值 1，把序列置为 1 后离开锁。B 写入 2，看见奇数，把序列从 1 改到 3 返回。A 通知完发现 3 与本轮记下的 1 不同，再通知一轮；没有其他写入，就以 4 结束。B 不必另起一轮并发通知，慢收集者也不因此保证看见 1。
+
+为什么不一直持锁通知？恢复的代码可能立刻运行并重新读写状态，扩大临界区会放大重入与等待。这里的代价是可能多扫一轮订阅槽。`sequence=4` 不代表业务发了四个值；相等值在更早的分支就返回了。
 
 ## 设计模式与取舍
 

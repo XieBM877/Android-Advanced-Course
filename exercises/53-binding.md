@@ -14,4 +14,8 @@ Data Binding 已经 pending 时同一帧又来两次更新，会再排两个帧�
 
 横竖屏切换后 bind 失败，先看什么？
 
+## 4. 已预约却没执行
+
+回调开始时 pending 已清零，恰好 root 已从窗口分离，可以断言 executeBindings 成功了吗？
+
 [回讲义](../lessons/53-binding.md) · 做完再看 [独立答案](../answers/53-binding.md)

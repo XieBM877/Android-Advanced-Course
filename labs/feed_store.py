@@ -21,6 +21,24 @@ def commit_page(db, epoch, revision, cursor, title, fail=False):
     return True
 
 
+def append_page(db, epoch, revision, expected, following, item_id):
+    # One partition in this fixture. Use SQLite IS to allow a null initial cursor.
+    with db:
+        accepted = db.execute('''UPDATE feed_head SET cursor=?
+            WHERE account='u' AND partition_key='items' AND session_epoch=?
+              AND requested_rev=? AND accepted_rev=? AND cursor IS ?''',
+            (following, epoch, revision, revision, expected)).rowcount
+        if accepted != 1:
+            return False
+        db.execute('INSERT INTO items VALUES (?, ?)', (item_id, f'item-{item_id}'))
+    return True
+
+
+def accept_once(server, operation, title):
+    if server.setdefault(operation, title) != title:
+        raise ValueError('operation ID reused with different content')
+
+
 def replay(path):
     with closing(sqlite3.connect(path)) as db:
         db.executescript('''
@@ -46,15 +64,29 @@ def replay(path):
         with closing(sqlite3.connect(path)) as db, db:
             assert db.execute('SELECT cursor, title FROM feed_head, items').fetchone() == ('C2', 'A43')
             operation, title = db.execute('SELECT * FROM outbox').fetchone()
-            assert server.setdefault(operation, title) == title
+            accept_once(server, operation, title)
             if not lose_ack:
                 db.execute('DELETE FROM outbox WHERE operation_id=?', (operation,))
     with closing(sqlite3.connect(path)) as db:
         assert not db.execute('SELECT * FROM outbox').fetchall()
+        assert append_page(db, 5, 43, 'C2', 'C3', 2)
+        assert not append_page(db, 5, 43, 'C2', 'late', 3)
+        assert not append_page(db, 4, 43, 'C3', 'old-session', 4)
+        assert not append_page(db, 5, 42, 'C3', 'stale', 5)
+        assert db.execute('SELECT cursor FROM feed_head').fetchone() == ('C3',)
+        assert db.execute('SELECT id FROM items ORDER BY id').fetchall() == [(1,), (2,)]
+    try:
+        accept_once(server, '5:43', 'different content')
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('server should reject an idempotency conflict')
     assert server == {'5:43': 'A43'}
-    print('64 OK  SQLite 回滚、会话隔离、乱序与重复响应、关闭重开后补扫、幂等确认')
+    print('57/64 OK  回滚、会话与游标校验、重开补扫、幂等确认和同号异载荷冲突')
 
 
 if __name__ == '__main__':
+    if not __debug__:
+        raise SystemExit('此实验依赖 assert，不能使用 -O')
     with tempfile.TemporaryDirectory() as folder:
         replay(Path(folder) / 'feed.sqlite')

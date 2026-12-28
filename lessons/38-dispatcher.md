@@ -6,6 +6,8 @@
 
 同一行 `launch` 有时在函数返回前就更新了 UI，有时晚一轮。原因不止线程切换，还包括是否允许在当前调用栈内执行。逻辑顺序不能只靠看线程名。
 
+> **源码范围**：kotlinx.coroutines 1.10.2、coroutines-android 1.10.2。
+
 ## 先走调用链
 
 ```text
@@ -90,6 +92,46 @@ private fun cancelOnRejection(context: CoroutineContext, block: Runnable) {
 ```
 
 切到另一 dispatcher 再返回时，原上下文若已取消，结果可能被丢弃。不要在 worker 中打开资源、指望一定能回主线程才 close，优先在产生端 `use` 并交付值。Java Handler.post 永远是显式投递；Kotlin 的立即路径还要看上下文。
+
+### withContext 切走以后，为什么不一定真的挂起了调用方？
+
+**源码 · kotlinx-coroutines-core-jvm:1.10.2**　`co!commonMain/Builders.common.kt:253-265`
+
+```kotlin
+// 导读：在更换 dispatcher 的路径上，计算完成和调用端取结果可能竞速。先完成时无需再恢复一次；已决定挂起才向被拦截的调用方恢复。
+override fun afterResume(state: Any?) {
+    if (tryResume()) return // completed before getResult invocation -- bail out
+    // Resume in a cancellable way because we have to switch back to the original dispatcher
+    uCont.intercepted().resumeCancellableWith(recoverResult(state, uCont))
+}
+
+internal fun getResult(): Any? {
+    if (trySuspend()) return COROUTINE_SUSPENDED
+    // otherwise, onCompletionInternal was already invoked & invoked tryResume, and the result is in the state
+    val state = this.state.unboxState()
+    if (state is CompletedExceptionally) throw state.cause
+    @Suppress("UNCHECKED_CAST")
+    return state as T
+```
+
+设 T0 负责 `getResult()`，T1 执行工作块。T1 比 T0 先完成时可先决定 RESUMED，T0 随后直接取结果；若 T0 先决定 SUSPENDED，就先返回标志，T1 完成后再按原上下文恢复。和第 05 课 SafeContinuation 类似的是“只能交付一次”，但这里是 `DispatchedCoroutine` 自己的决定状态，不能把两个源码行号互换。
+
+**源码 · kotlinx-coroutines-android:1.10.2**　`coandroid!HandlerDispatcher.kt:139-147`
+
+```kotlin
+// 导读：在 Android 的延迟恢复路径，取消处理器捕获的正是先前 postDelayed 的同一个 block。这也是第 08 课回调身份规则的实际使用例。
+override fun scheduleResumeAfterDelay(timeMillis: Long, continuation: CancellableContinuation<Unit>) {
+    val block = Runnable {
+        with(continuation) { resumeUndispatched(Unit) }
+    }
+    if (handler.postDelayed(block, timeMillis.coerceAtMost(MAX_DELAY))) {
+        continuation.invokeOnCancellation { handler.removeCallbacks(block) }
+    } else {
+        cancelOnRejection(continuation.context, block)
+    }
+```
+
+`Main.immediate` 是进入时能否直接执行的策略，不会把一个正延时的 `delay` 变成同步调用。已经出队后 removeCallbacks 不再是可靠的唯一保护，后续还要遵循取消和结果归属协议。
 
 ## 设计模式与取舍
 

@@ -14,4 +14,8 @@
 
 回到 UI 前取消导致文件句柄积压，如何修？
 
+## 4. 两个时钟
+
+已经在主 Looper 调用 Main.immediate，块里的 delay(100) 能否因此立即通过？
+
 [回讲义](../lessons/38-dispatcher.md) · 做完再看 [独立答案](../answers/38-dispatcher.md)

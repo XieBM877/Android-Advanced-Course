@@ -14,4 +14,8 @@ Call<List<User>> 由哪个工厂处理 List，哪个决定外层返回形式？
 
 404 业务错误没有转成 ErrorDto，怎样实现并验证？
 
+## 4. 创建与解析
+
+同样进入 Retrofit 的失败回调，Path 为 null 和 HTTP 200 的解析失败，如何用一个观测点区分？
+
 [回讲义](../lessons/47-retrofit-call.md) · 做完再看 [独立答案](../answers/47-retrofit-call.md)

@@ -6,6 +6,8 @@
 
 把手机上的每秒计时组件搬到桌面小组件和手表环境模式，为什么更新既不可靠又费电？这两套 API 没有直接调用关系，放在一起是为了比较两种由宿主决定更新机会的界面。
 
+> **源码范围**：Glance AppWidget 1.1.1、Wear 1.3.0。这是两种界面宿主的对照。
+
 ## 先走调用链
 
 ```text
@@ -93,6 +95,33 @@ override fun onExitAmbient() {
 ```
 
 设计上可共享业务快照与格式化规则，但不要共享一个始终以手机帧率工作的渲染循环。Java 和 Kotlin 入口都要把实例 ID、当前模式、必要状态显式保存，防止进程回收后一切归零。
+
+### 小组件尺寸变了，为什么同一更新回调没有运行？
+
+**源码 · glance-appwidget:1.1.1**　`gl!androidx/glance/appwidget/GlanceAppWidget.kt:186-194`
+
+```kotlin
+// 导读：这里看的是 resize 分支而非上面的主动 update。Single 提前返回；Responsive 的比较符是严格大于 S，不是大于等于。
+if (sizeMode is SizeMode.Single ||
+    (Build.VERSION.SDK_INT > Build.VERSION_CODES.S && sizeMode is SizeMode.Responsive)
+) {
+    return
+}
+val glanceId = AppWidgetId(appWidgetId)
+sessionManager.getOrCreateAppWidgetSession(context, glanceId, options) { session ->
+    session.updateAppWidgetOptions(options)
+}
+```
+
+只比较这个方法收到 resize 后的路径，不假定所有桌面宿主都以相同频率发通知：
+
+| 配置 | API 31，即 S | API 32 及以后 |
+|---|---|---|
+| Single | 提前返回 | 提前返回 |
+| Responsive | 继续尝试更新 session options | 提前返回 |
+| Exact | 继续尝试更新 session options | 继续尝试更新 session options |
+
+因此“没走 updateAppWidgetOptions”可能是明确的版本分支，不是后台进程没起来。对照同一 widget ID，在固定系统与宿主上分别记录 sizeMode、options 与最后呈现尺寸，别把主动 update 的日志当 resize 的证据。Wear 的 ambient 更新则是另一套设备模式回调，没有这张尺寸分支表；跨设备复用的是数据计算，不是宿主事件。
 
 ## 设计模式与取舍
 

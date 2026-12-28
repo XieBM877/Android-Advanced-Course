@@ -6,6 +6,8 @@
 
 LazyColumn 顶部插入一行后，为什么某个输入框像是“搬到了别人家”？区分组合身份、滚动位置和测量范围；它们都可能用到 index，却不是同一层东西。
 
+> **源码范围**：Compose Runtime 1.7.5、Foundation 1.7.5、UI 1.7.5。
+
 ## 先走调用链
 
 ```text
@@ -85,6 +87,45 @@ private val layoutChildrenBlock: () -> Unit = {
 ```
 
 看编译边界时，先在实际构建产物中找组合函数的 Composer 参数和 changed 掩码，再回运行库看读状态的 scope。编译器版本、内联和跳过优化会改变具体形状。本章给出 runtime 证据，不把概念图说成一份编译器反汇编。Java 数据源应产生稳定 ID 与新快照。
+
+### 给 LazyColumn 一个数字反例：同样 600 px，为什么一屏量了 100 行？
+
+**源码 · foundation-android:1.7.5**　`fd!commonMain/androidx/compose/foundation/lazy/LazyListItemProvider.kt:45-54`
+
+```kotlin
+// 导读：外层记住 state，同时用更新后的内容建立区间和附近的 key 索引。这个索引处理的是身份查找，不替代主轴空间测量。
+val latestContent = rememberUpdatedState(content)
+return remember(state) {
+    val scope = LazyItemScopeImpl()
+    val intervalContentState = derivedStateOf(referentialEqualityPolicy()) {
+        LazyListIntervalContent(latestContent.value)
+    }
+    val itemProviderState = derivedStateOf(referentialEqualityPolicy()) {
+        val intervalContent = intervalContentState.value
+        val map = NearestRangeKeyIndexMap(state.nearestRange, intervalContent)
+        LazyListItemProviderImpl(
+```
+
+**源码 · foundation-android:1.7.5**　`fd!commonMain/androidx/compose/foundation/lazy/LazyListMeasure.kt:217-227`
+
+```kotlin
+// 导读：测过一项后 index 仍会递增。零高度可能造成额外工作，却不是这条有限列表上的死循环。
+if (currentMainAxisOffset <= minOffset && index != itemsCount - 1) {
+    // this item is offscreen and will not be visible. advance firstVisibleItemIndex
+    currentFirstItemIndex = index + 1
+    currentFirstItemScrollOffset -= measuredItem.mainAxisSizeWithSpacings
+    remeasureNeeded = true
+} else {
+    maxCrossAxis = maxOf(maxCrossAxis, measuredItem.crossAxisSize)
+    visibleItems.add(measuredItem)
+}
+
+index++
+```
+
+只看前面 `while` 的向前填充阶段：设 100 项，视口 600 px，从第 0 项开始，初始 offset 为 0，无 padding、间距、额外预取和回滚调整。若每项高 100 px，累计量依次为 100、200、…、600，第 6 项填满后循环就能停。若每项高 0，累计量始终不变，直到 index 达到 100 才停。这个数字仅算本段测量，不等于 100 次网络请求，也不是断言实际布局总共只量 6 次。
+
+把临时占位尺寸改到接近真实比例，再观察测量数、触发加载的项目 ID、最终偏移。使用稳定 key 有助于避免行状态错配，不能解决主轴没有前进的问题；图片缓存命中也不能消除错误测量本身的 CPU 成本。
 
 ## 设计模式与取舍
 

@@ -14,4 +14,8 @@
 
 同步调用长达 300 ms，怎样区分线程池排队与服务代码慢？
 
+## 4. 完成通知
+
+如果正在等待 reply 的同步请求先收到 BR_TRANSACTION_COMPLETE，为什么不直接把空 Parcel 返回？
+
 [回讲义](../lessons/44-binder-driver.md) · 做完再看 [独立答案](../answers/44-binder-driver.md)

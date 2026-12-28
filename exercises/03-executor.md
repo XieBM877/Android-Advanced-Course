@@ -14,4 +14,8 @@ core=1、max=3、队列容量 2，六个任务提交时都不会结束。默认�
 
 submit 后日志只有“已提交”，怎样判断任务是失败、取消还是未启动？
 
+## 4. 静默丢弃
+
+单 worker 已被闸门占住，唯一队列槽也满。DiscardPolicy 下 submit(D) 已返回。释放闸门以后 D 一定完成吗？
+
 [回讲义](../lessons/03-executor.md) · 做完再看 [独立答案](../answers/03-executor.md)

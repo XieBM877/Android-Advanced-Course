@@ -6,6 +6,8 @@
 
 接口里只有 `@GET` 和方法签名，没有实现类，谁执行请求？Retrofit 3.0.0 干了两件不同的事：**把方法声明编成可复用的执行计划，每次调用再把实参填进去**。缓存的是前者，不是响应，也不是已经执行过的 Call。
 
+> **源码范围**：Retrofit 3.0.0。
+
 ## 先走调用链
 
 ```text
@@ -153,6 +155,44 @@ final @Nullable ReturnT invoke(Object instance, Object[] args) {
 ```
 
 当 `user(7)` 和 `user(8)` 命中同一缓存时，URL 不会互相覆盖，因为 requestFactory 保存如何绑定参数，实例实参属于每次调用。缓存作用域还取决于 Retrofit 实例；每个页面重新 build 会使缓存分裂。下一课继续看模型怎样指挥两种工厂。
+
+### 为什么已经开了 validateEagerly，某个接口错误还是到第一次调用才爆？
+
+**源码 · retrofit:3.0.0**　`rt!retrofit2/Retrofit.java:190-200`
+
+```java
+// 导读：接口层级里声明了类型参数，会在结构校验时被拒绝。这里显式把父接口也加入检查，不能与下面的方法枚举混淆。
+  Class<?> candidate = check.removeFirst();
+  if (candidate.getTypeParameters().length != 0) {
+    StringBuilder message =
+        new StringBuilder("Type parameters are unsupported on ").append(candidate.getName());
+    if (candidate != service) {
+      message.append(" which is an interface of ").append(service.getName());
+    }
+    throw new IllegalArgumentException(message.toString());
+  }
+  Collections.addAll(check, candidate.getInterfaces());
+}
+```
+
+**源码 · retrofit:3.0.0**　`rt!retrofit2/Retrofit.java:202-210`
+
+```java
+// 导读：3.0.0 的 eager 遍历使用 getDeclaredMethods，并过滤 default、static、synthetic 方法。它不是对所有可继承方法和所有实参做预执行。
+if (validateEagerly) {
+  Reflection reflection = Platform.reflection;
+  for (Method method : service.getDeclaredMethods()) {
+    if (!reflection.isDefaultMethod(method)
+        && !Modifier.isStatic(method.getModifiers())
+        && !method.isSynthetic()) {
+      loadServiceMethod(service, method);
+    }
+  }
+```
+
+设 `Base` 声明了一个缺少 HTTP 方法注解的抽象方法，`Child` 只继承它，没有重写，两个接口自身都没有类型参数。构建 Child 代理时，前一段会看 Base 是否声明类型参数；后一段却只枚举 Child 自己声明的方法。若没有其他路径预解析，直到使用继承方法才会在代理入口解析它并发现错误。
+
+[Retrofit 实验](../labs/RetrofitLab.kt) 对照同一个错误方法：直接创建 Base 的 eager 代理、创建 Child 的 eager 代理、实际调用继承方法。三个观测点比“打开 eager 后启动没报错”更有区分力。真实项目还应在压缩后的构建里验证关键端点和反射元数据。
 
 ## 设计模式与取舍
 

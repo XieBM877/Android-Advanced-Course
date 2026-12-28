@@ -6,6 +6,8 @@
 
 `messenger.send(msg)` 看上去像普通 Java 方法。它可能只在本进程转一次手，也可能穿过 Binder。关键是判断**手里的接口实际指向本地对象还是远端代理**，然后再判断业务在哪个线程执行。
 
+> **源码范围**：Android SDK 35 rev 1。区分进程内直调、跨进程传输和随后入队；生成 AIDL 仅作调用关系说明。
+
 ## 先走调用链
 
 ```text
@@ -71,6 +73,36 @@ private final class MessengerImpl extends IMessenger.Stub {
 ```
 
 这里有两次不同的交接：IPC 把执行带到目标进程，Handler 把动作送到指定线程。若在稍后 UI 回调才调用 `Binder.getCallingUid()`，已经不一定处于原事务上下文。不要信任发送者自填的身份字段。Java 把 RemoteException 作为受检异常，Kotlin 没有强制 catch，并不代表故障消失。
+
+### 同一句 send，为什么本地与远端的返回边界不同？
+
+把“接口对象从哪来”和“接口最后做了什么”连起来。下面是 Android 框架对胶水代码的两个可见调用点；生成的 `IMessenger.Stub` 本体不在这两段里，不能把概念链当成实际栈帧。
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!android/os/Messenger.java:147-149`
+
+```java
+// 导读：构造时把 IBinder 交给 Stub.asInterface。此时决定的是接口实现，不是负责执行 UI 的 Looper。
+public Messenger(IBinder target) {
+    mTarget = IMessenger.Stub.asInterface(target);
+}
+```
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!android/os/Messenger.java:58-60`
+
+```java
+// 导读：send 本身没有切线程或等待 Handler 回调完成的代码。真正的传输在 mTarget 的具体实现中。
+public void send(Message message) throws RemoteException {
+    mTarget.send(message);
+}
+```
+
+| 断点 | 同进程直接接口 | 跨进程代理 |
+|---|---|---|
+| `Messenger.send` | 调用线程 | 调用线程 |
+| `MessengerImpl.send` | 可以仍在原线程 | 目标进程的 Binder 调用上下文 |
+| `handleMessage` | 目标 Handler 的 Looper | 仍是目标 Handler 的 Looper |
+
+想判断是否送达，不能用调用端 `send` 返回代替接收端处理完成。比如对端已经开始退出队列，`MessengerImpl.send` 里的 `Handler.sendMessage` 有布尔返回值，包装方法却是 void，并没有把这个结果回传。若需求是确认“草稿已保存”，应让接收端在真正提交后按请求 ID 回一个明确结果，并处理超时和重放。
 
 ## 设计模式与取舍
 

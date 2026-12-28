@@ -6,6 +6,8 @@
 
 点了按钮很久才变色，是否一定是输入 ANR？先画三只钟：输入被确认、应用产出帧、合成端呈现。它们有关联，却不是同一个完成信号。
 
+> **源码范围**：Android 17 QPR2 · frameworks/native、Android 17 QPR2 · frameworks/base。
+
 ## 先走调用链
 
 ```text
@@ -73,6 +75,48 @@ finalizeReadback(refreshArgs.outputs);
 ```
 
 假设输入在 0 到达、12 ms 确认，应用 85 ms 才提交新帧，120 ms 实际呈现。即使手感很慢，也不能据此认定输入没有确认。反过来，系统动画可能仍流畅，目标窗口却因主线程卡死无法回应。对 Java View 和 Kotlin Compose，都要分别跟踪输入处理和可见结果。
+
+### 没拿到焦点与消息已投递却没确认，怎样在 trace 中分流？
+
+**源码 · android17-qpr2-release @ 593e3052380a**　`native!services/inputflinger/dispatcher/InputDispatcher.cpp:1228-1244`
+
+```cpp
+// 导读：同时维护“没有目标焦点窗口”的截止和已有连接的最早超时。先判断到期分支，再取下一次检查的较早值。
+if (mNoFocusedWindowAnrState.has_value()) {
+    if (currentTime >= mNoFocusedWindowAnrState->timeoutEndTime) {
+        processNoFocusedWindowAnrLocked();
+        resetNoFocusedWindowTimeoutLocked();
+        return LLONG_MIN;
+    } else {
+        // Keep waiting. We will drop the event when mNoFocusedWindowAnrState->timeoutEndTime
+        // comes.
+        nextAnrCheck = mNoFocusedWindowAnrState->timeoutEndTime;
+    }
+}
+
+// Check if any connection ANRs are due
+nextAnrCheck = std::min(nextAnrCheck, mAnrTracker.firstTimeout());
+if (currentTime < nextAnrCheck) { // most likely scenario
+    return nextAnrCheck;          // everything is normal. Let's check again at nextAnrCheck
+}
+```
+
+假设两个独立监视条件均有效，无焦点截止 500、连接最早截止 420，当前时刻 400，单位一致。调度器下次应先在 420 检查；若该连接在 410 正常确认，下一次再计算就不该沿用旧的 420。若只有无焦点条件一直有效，走到相应分支时可能压根没有你想找的那条 View 点击回调。
+
+**源码 · android17-qpr2-release @ 008444ab4b0b**　`base!services/core/java/com/android/server/am/AnrHelper.java:228-234`
+
+```java
+// 导读：Java 报告处理又有自己的身份检查。处理记录时 PID 已变化，可以跳过迟到的报告。这不是上面 native 超时判断的同一个函数。
+final int currentPid = r.mApp.mPid;
+if (currentPid != r.mPid) {
+    // The process may have restarted or died.
+    Slog.i(TAG, "Skip ANR with mismatched pid=" + r.mPid + ", current pid="
+            + currentPid);
+    continue;
+}
+```
+
+采集时先按事件类型和目标窗口确认是否真的投递，再查等待中的 seq、应用线程可运行时间和回调耗时。把报告生成时间与触发时间分开；屏幕动画还在跑并不证明这个具体输入连接按时确认。这里的 420 和 500 是推演输入，不是 Android 的固定超时常量。
 
 ## 设计模式与取舍
 

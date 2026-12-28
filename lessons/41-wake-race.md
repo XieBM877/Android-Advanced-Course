@@ -6,6 +6,8 @@
 
 假设去掉原来的公共锁：主线程刚扫完队列，准备睡到 300；写者此时放入 120 的任务，却看主线程还醒着，于是不写 eventfd。若双方各自只读一次布尔值，120 的任务就会晚到。DeliQueue 用等待状态的原子握手解决这个问题。
 
+> **源码范围**：Android 17 QPR2 · frameworks/base。
+
 ## 先走调用链
 
 ```text
@@ -234,6 +236,44 @@ r.appNotResponding(onlyDumpSelf);
 ```
 
 把一次输入拆成 T0 入队、T1 唤醒、T2 Running、T3 dispatch 开始、T4 回调结束、T5 帧呈现。若 T1→T2 大，查 CPU 调度；T2→T3 大，查前置工作、barrier 和 backlog；T3→T4 大，查业务、同步 IPC 与持锁；T4→T5 大，查 RenderThread、GPU、合成。日志抓在 T5 之后时线程早可能回到 poll。不同事件源不一定都有上述每个时间点，缺证据不要硬补。
+
+### 什么都没 post，只移除一条屏障，也可能需要唤醒吗？
+
+**源码 · android17-qpr2-release @ 008444ab4b0b**　`base!core/java/android/os/CombinedDeliMessageQueue/MessageQueue.java:1361-1376`
+
+```java
+// 导读：这是 removeSyncBarrier 的 DeliQueue 分支。活动时推进计数；等待且计划带屏障时转成活动形态并设置唤醒意图。
+if (WaitState.isCounter(waitState)) {
+    // Thread is already awake and processing messages
+    newWaitState = WaitState.incrementCounter(waitState);
+    needWake = false;
+} else if (!WaitState.hasSyncBarrier(waitState)) {
+    // Thread is asleep but not waiting on sync barrier
+    newWaitState = WaitState.incrementDeadline(waitState);
+    needWake = false;
+} else {
+    // Thread is asleep, wake up
+    newWaitState = WaitState.initCounter();
+    needWake = true;
+}
+if (sWaitState.compareAndSet(this, waitState, newWaitState)) {
+    break;
+}
+```
+
+**源码 · android17-qpr2-release @ 008444ab4b0b**　`base!core/java/android/os/CombinedDeliMessageQueue/MessageQueue.java:1378-1381`
+
+```java
+// 导读：成功提交状态变化后才按需要调用 concurrentWake。移除操作也能让以前不可执行的工作变成可执行。
+if (needWake) {
+    // Wake up next() in case it was sleeping on this barrier.
+    concurrentWake();
+}
+```
+
+设 t=100，队列中有已生效的屏障、普通 S(110) 和异步 A(300)。旧等待计划只考虑 A。若到 150 时在另一线程移除了有效屏障，S 已经迟了 40 ms。若只做链表或堆删除却不更新等待协议，原来等到 300 的计划仍可能有效，S 还要多等 150 ms。若由 Looper 自己在帧内移除，活动计数分支使它下次重判，不是靠中断当前回调来抢跑 S。
+
+这里是针对具体状态分支的时序推演，应用不应操纵隐藏屏障。`queue_model.py` 的十种交错只覆盖入队与提交等待，并没有覆盖本段移除协议；不能把模型通过当成这一竞态的实测证明。
 
 ## 设计模式与取舍
 

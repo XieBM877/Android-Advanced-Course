@@ -14,4 +14,8 @@
 
 只有 release 解析接口失败，应先看哪里？
 
+## 4. 类型走向
+
+解析 Continuation 的 `? super List<String>` 若只看上界，和读取下界分别能拿到什么？
+
 [回讲义](../lessons/36-jvm-abi.md) · 做完再看 [独立答案](../answers/36-jvm-abi.md)

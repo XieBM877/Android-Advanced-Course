@@ -6,6 +6,8 @@
 
 `apply { build() }` 得到的还是 Builder，`by lazy` 里的请求失败后却又执行了。两件事都得先问：lambda 何时执行、谁拿走返回值？
 
+> **源码范围**：Kotlin/JVM stdlib 2.1.10。
+
 ## 先走调用链
 
 ```text
@@ -82,6 +84,31 @@ return synchronized(lock) {
 ```
 
 若 A、B 都读到未初始化，A 先拿锁写入，B 此时不能再算一次。`_value` 的 volatile 可见性配合锁内复查实现发布；独立哨兵使 null 也可缓存。初始化抛错时尚未写结果，下一次读可重试。`PUBLICATION` 允许并发计算多次而采用一个结果；`NONE` 不协调多线程。别在允许重复执行的初始化器里扣款。
+
+### 同一个 lazy，有人算出两个值，为什么两个读者仍可能拿到同一个结果？
+
+上文读的是 JVM 默认 `SYNCHRONIZED`，下面切换到同文件的 `SafePublicationLazyImpl`。先把“执行初始化函数”和“把值正式交给所有读者”在时间线上分开。
+
+**源码 · kotlin-stdlib:2.1.10**　`kt!jvmMain/kotlin/util/LazyJVM.kt:119-129`
+
+```kotlin
+// 导读：先在 CAS 外计算，再争抢从哨兵到结果的单次发布。失败者在末尾读取已经发布的值，而不是返回自己的计算结果。
+val initializerValue = initializer
+// if we see null in initializer here, it means that the value is already set by another thread
+if (initializerValue != null) {
+    val newValue = initializerValue()
+    if (valueUpdater.compareAndSet(this, UNINITIALIZED_VALUE, newValue)) {
+        initializer = null
+        return newValue
+    }
+}
+@Suppress("UNCHECKED_CAST")
+return _value as T
+```
+
+假设两个线程都已取到非空 initializer。A 算出对象 X，B 算出 Y，B 的 CAS 抢先成功并清掉 initializer。A 即使算完也不能覆盖 Y，它返回共享的 Y。结果可见一次，计算却发生两次。清掉函数还有助于释放闭包捕获的对象；已被 A 取到局部变量里的函数不会因此倒退成未执行。
+
+这与前面 `apply` 的 EXACTLY_ONCE 完全不矛盾：后者描述一次进入 apply 对 lambda 的调用，不承诺整个进程只进入一次。若初始化动作是注册监听或申请外部资源，丢弃 X 并不会自动撤销它的副作用。要么让初始化可重复且便宜，要么用合适的互斥与资源所有权协议；默认同步模式也不能保证异常后永不重试。
 
 ## 设计模式与取舍
 

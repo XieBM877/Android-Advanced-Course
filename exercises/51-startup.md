@@ -14,4 +14,8 @@
 
 换肤后控件类型不符，为什么要看 Factory2？
 
+## 4. 两张表
+
+Initializer B 不在 manifest 直接发现的集合里，isEagerlyInitialized(B) 为 false。能否证明 B.create 从未运行？
+
 [回讲义](../lessons/51-startup.md) · 做完再看 [独立答案](../answers/51-startup.md)

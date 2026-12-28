@@ -6,6 +6,8 @@
 
 服务端日志明明写 304，业务拿到的却是 200 和完整内容。读这段要分两层：外层决定要不要再走一轮，缓存层决定这一轮需不需要网络、最后交出哪份 body。
 
+> **源码范围**：OkHttp 4.10.0。
+
 ## 先走调用链
 
 ```text
@@ -84,6 +86,52 @@ if (networkResponse?.code == HTTP_NOT_MODIFIED) {
 ```
 
 例：本地 200 保存了 ETag，已过期且策略允许验证。`CacheStrategy.kt:200–201` 选择 `If-None-Match`。若网络回 304，最终仍可用原 200 的实体，`response.networkResponse?.code` 显示 304；若回带新内容的 200，则走替换路径。需要实际配置 Cache、响应可存储且条目可用，不能只因 URL 相同就推断命中。Java 看 `networkResponse()` 时也要判 null。
+
+### 给定 POST 和重定向，下一次请求真的还带正文吗？
+
+固定在 OkHttp 4.10.0，允许跟随、有合法 Location、同 scheme、无额外认证分支。先构造后续请求，再判断**那份后续请求**的 body 能不能重发；这不是 `retryOnConnectionFailure` 的异常路径。
+
+**源码 · okhttp:4.10.0**　`ok!okhttp3/internal/http/RetryAndFollowUpInterceptor.kt:305-315`
+
+```kotlin
+// 导读：对允许请求体的方法，307 和 308 有专门的保留规则。对普通 POST 而言，302 走另一条分支。
+if (HttpMethod.permitsRequestBody(method)) {
+  val responseCode = userResponse.code
+  val maintainBody = HttpMethod.redirectsWithBody(method) ||
+      responseCode == HTTP_PERM_REDIRECT ||
+      responseCode == HTTP_TEMP_REDIRECT
+  if (HttpMethod.redirectsToGet(method) && responseCode != HTTP_PERM_REDIRECT && responseCode != HTTP_TEMP_REDIRECT) {
+    requestBuilder.method("GET", null)
+  } else {
+    val requestBody = if (maintainBody) userResponse.request.body else null
+    requestBuilder.method(method, requestBody)
+  }
+```
+
+**源码 · okhttp:4.10.0**　`ok!okhttp3/internal/http/RetryAndFollowUpInterceptor.kt:118-128`
+
+```kotlin
+// 导读：若候选请求仍携带 one-shot 正文，直接把本轮响应交回上层；真的要继续才关中间体并推进 follow-up 计数。
+val followUpBody = followUp.body
+if (followUpBody != null && followUpBody.isOneShot()) {
+  closeActiveExchange = false
+  return response
+}
+
+response.body?.closeQuietly()
+
+if (++followUpCount > MAX_FOLLOW_UPS) {
+  throw ProtocolException("Too many follow-up requests: $followUpCount")
+}
+```
+
+| 输入 | 下一步 | 容易错在哪 |
+|---|---|---|
+| POST → 302 | 普通 POST 转为 GET，舍弃旧正文 | 不能用第一次的 body 断言下一跳必然无法发送 |
+| POST → 307，可重复读取 | 保留方法与请求体，可跟随 | 路由改变不等于业务操作天然幂等 |
+| POST → 307，one-shot | 该分支返回原响应，不盲重放 | 不一定转为 onFailure，调用方仍要处理响应 |
+
+再对照缓存：过期且具备 ETag 时用验证请求；如果 `only-if-cached` 又没有可用表示，本地就能产生 504。这可以在 [本地实验](../labs/KotlinLab.kt) 中验证：空缓存、禁止访问网络，检查最终 code、networkResponse 和实际连接尝试，不需要真的等服务器超时。
 
 ## 设计模式与取舍
 

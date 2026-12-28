@@ -6,6 +6,8 @@
 
 刚改完 `layoutParams` 就读 `width`，读到的还是旧值。原因是**请求布局不是执行布局**。先沿第 09 课预约的 traversal 找负责窗口根节点的对象。
 
+> **源码范围**：Android SDK 35 rev 1。
+
 ## 先走调用链
 
 ```text
@@ -75,6 +77,43 @@ try {
 ```
 
 若子 View 已量为 180，旧边界还是 `[20,120]`，layout 前 `width=100` 并不矛盾。改变位置通常由父容器在 layout 放置。`performTraversals` 后段还有是否允许绘制等条件；硬件加速下记录绘制命令、RenderThread 工作、合成呈现是不同阶段。`onDraw` 返回不能当屏幕已经显示。
+
+### 已经 measure 和 layout，为什么这一帧还没有 draw？
+
+走到 `performTraversals` 尾部也不代表每次都能绘制。下面只看可见窗口的普通路径。区分单个 listener 的返回值与 `dispatchOnPreDraw` 汇总后的取消标志：前者返回 false 表示不放行，后者为 true 表示有取消请求。
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!android/view/ViewRootImpl.java:4169-4171`
+
+```java
+// 导读：除预绘制监听外，框架自身的同步绘制条件也可以决定重来，看到取消不能直接断定是哪一个监听器。
+boolean cancelDueToPreDrawListener = mAttachInfo.mTreeObserver.dispatchOnPreDraw();
+boolean cancelAndRedraw = cancelDueToPreDrawListener
+         || (cancelDraw && mDrewOnceForSync);
+```
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!android/view/ViewRootImpl.java:4215-4220`
+
+```java
+// 导读：记录重排下一轮的原因；这里请求再遍历，并未递归同步执行 draw。
+    mLastPerformTraversalsSkipDrawReason = cancelDueToPreDrawListener
+        ? "predraw_" + mAttachInfo.mTreeObserver.getLastDispatchOnPreDrawCanceledReason()
+        : "cancel_" + cancelReason;
+    // Try again
+    scheduleTraversals();
+} else {
+```
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!android/view/ViewRootImpl.java:4233-4236`
+
+```java
+// 导读：允许绘制后才进入这个调用点；没有异步绘制时还要处理同步请求。它仍然不是显示设备给出的呈现回执。
+if (!performDraw(mActiveSurfaceSyncGroup)) {
+    handleSyncRequestWhenNoAsyncDraw(mActiveSurfaceSyncGroup, mHasPendingTransactions,
+            mPendingTransaction, mLastPerformDrawSkippedReason);
+}
+```
+
+例：入口过渡等待图片尺寸，第一轮 listener 拒绝放行，布局已经可读；图片准备好后删除 listener，并在下一轮放行。如果失败路径从未改变条件，就会反复预约而看不到内容。给门控加上失败和超时降级。把 `onMeasure`、预绘制返回值、`onDraw` 和帧呈现分开记录，才能证伪“已经 layout 所以一定是 GPU 慢”。
 
 ## 设计模式与取舍
 

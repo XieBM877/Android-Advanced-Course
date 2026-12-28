@@ -6,6 +6,8 @@
 
 请求 B 没设用户，日志却带着 A 的 ID。`ThreadLocal` 不是“每次任务一个盒子”，是每条线程自带一张表；任务和线程的寿命不一样。先复习第 01 课的 key 与 value，但这张表并不是 HashMap。
 
+> **源码范围**：Android SDK 35 rev 1。看的是 libcore 的 ThreadLocalMap，不是第 01 课的 HashMap。
+
 ## 先走调用链
 
 ```text
@@ -98,6 +100,69 @@ private static void prepare(boolean quitAllowed) {
     sThreadLocal.set(new Looper(quitAllowed));
 }
 ```
+
+### 为什么 remove 不能只把数组里的那一格置空？
+
+这里要换掉第 01 课的“一个桶挂一条链”模型。SDK 35 这份 `ThreadLocalMap` 是 `Entry[]` 上的**开放寻址**：起点相同的键，沿相邻槽位往后找空位。key 用 `ThreadLocal` 自己的 `threadLocalHashCode` 定位，比较的是那个 `ThreadLocal` 对象的身份，不是里面存的 requestId。
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!java/lang/ThreadLocal.java:433-441`
+
+```java
+// 导读：初次探测只查理想位置。未命中并不能断定不存在，必须继续沿探测区间走。
+private Entry getEntry(ThreadLocal<?> key) {
+    int i = key.threadLocalHashCode & (table.length - 1);
+    Entry e = table[i];
+    // Android-changed: Use refersTo().
+    if (e != null && e.refersTo(key))
+        return e;
+    else
+        return getEntryAfterMiss(key, i, e);
+}
+```
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!java/lang/ThreadLocal.java:456-465`
+
+```java
+// 导读：空槽才结束。碰到引用已失效的 Entry 先清理，然后读回同一位置，因为可能有别的键刚搬过来。
+while (e != null) {
+    // Android-changed: Use refersTo() (twice).
+    if (e.refersTo(key))
+        return e;
+    if (e.refersTo(null))
+        expungeStaleEntry(i);
+    else
+        i = nextIndex(i, len);
+    e = tab[i];
+}
+```
+
+假定表长 16，K1、K2 的理想下标均为 5，K3 的理想下标为 6。依次插入后再移除 K1。这里指定下标用于推演，并非断言连续创建的三个 ThreadLocal 恰好如此分布。
+
+| 步骤 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|
+| 写完 | K1 | K2 | K3 | 空 |
+| 只挖一个洞的错误实现 | 空 | K2 | K3 | 空 |
+| 清理后重新安置 | K2 | K3 | 空 | 空 |
+
+错误实现查 K2 会在 5 遇空就停，出现“值还在却找不回”的假阴性，和 HashMap 可变键是两种完全不同的原因。
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!java/lang/ThreadLocal.java:636-645`
+
+```java
+// 导读：对仍存活的错位项重算理想位置，从那里探测第一个可用槽。搬动的是 Entry 引用，不是复制 value。
+} else {
+    int h = k.threadLocalHashCode & (len - 1);
+    if (h != i) {
+        tab[i] = null;
+
+        // Unlike Knuth 6.4 Algorithm R, we must scan until
+        // null because multiple entries could have been stale.
+        while (tab[h] != null)
+            h = nextIndex(h, len);
+        tab[h] = e;
+```
+
+`remove` 在 521–524 行先清弱引用，再调用 `expungeStaleEntry`；后者在 621–623 行断开 value 的强引用，并一直修复到下一处真正的空槽。弱 key 已被 GC 和 Entry 已经从表中移除是两个时刻。`get` 若一直在别的槽首探命中，并不会因此把整张表全部打扫一遍。线上同时记录线程寿命和任务边界，不能只凭“key 是弱的”排除泄漏。
 
 ## 设计模式与取舍
 

@@ -6,11 +6,14 @@
 
 明明注册了 JSON Converter，服务端 404 的结构化错误却没有自动转成 User。先问两个问题：**外层要给业务什么调用形式，内层要把成功响应读成什么类型？**
 
+> **源码范围**：Retrofit 3.0.0。
+
 ## 先走调用链
 
 ```text
 解析期：HttpServiceMethod → CallAdapter.Factory → responseType → Converter.Factory
-实参期：RequestFactory.create → ParameterHandler.apply → RequestBuilder → okhttp3.Call.Factory.newCall
+实参期：OkHttpCall.createRawCall → RequestFactory.create → ParameterHandler.apply → RequestBuilder 生成 Request
+创建期：Request 返回 OkHttpCall → okhttp3.Call.Factory.newCall(request) → 本次底层 Call
 响应期：OkHttpCall.parseResponse → 错误体缓冲、无正文成功、正常转换三路
 ```
 
@@ -19,18 +22,22 @@ sequenceDiagram
     participant A as 方法模型
     participant B as Adapter工厂
     participant C as Converter工厂
-    participant D as 请求实例
+    participant D as Retrofit OkHttpCall
     participant E as RequestFactory
-    participant F as OkHttp
-    participant G as 解析器
+    participant F as OkHttp Call.Factory
+    participant G as 底层 Call
     participant H as 业务方
     A->>B: Call 泛型外壳如何适配
     B-->>A: 内层类型 User
     A->>C: 找 ResponseBody 到 User 的转换
     D->>E: 绑定 Path 和 Query
-    E->>F: 创建真实 Call
-    F-->>G: 原始 Response
-    G-->>H: 区分成功数据与错误体
+    E-->>D: 返回构造完成的 Request
+    D->>F: newCall(request)
+    F-->>D: 返回底层 Call
+    D->>G: execute 或 enqueue
+    G-->>D: 原始 Response
+    D->>D: parseResponse 区分状态与正文
+    D-->>H: 交给上层回调或返回调用者
 ```
 
 ## 对着源码推演
@@ -185,6 +192,59 @@ try {
 | 404 或 500 | 有 HTTP 响应、错误体另取 | 按单独错误模型解析，注意体积和隐私 |
 
 非 2xx 缓冲会花内存，大错误页不能靠成功转换器的流式配置来解决。第 48 课再看为何同样一个 404 在 suspend 入口能抛成异常。
+
+### 创建请求失败、转换失败和业务回调抛错发生在同一层吗？
+
+**源码 · retrofit:3.0.0**　`rt!retrofit2/OkHttpCall.java:125-143`
+
+```java
+// 导读：首先认领这次执行，再获取或创建底层调用。此前已经记录的创建异常也能在没有发包时通过失败回调交付。
+synchronized (this) {
+  if (executed) throw new IllegalStateException("Already executed.");
+  executed = true;
+
+  call = rawCall;
+  failure = creationFailure;
+  if (call == null && failure == null) {
+    try {
+      call = rawCall = createRawCall();
+    } catch (Throwable t) {
+      throwIfFatal(t);
+      failure = creationFailure = t;
+    }
+  }
+}
+
+if (failure != null) {
+  callback.onFailure(this, failure);
+  return;
+```
+
+**源码 · retrofit:3.0.0**　`rt!retrofit2/OkHttpCall.java:153-168`
+
+```java
+// 导读：解析异常由 callFailure 交付；已经进入业务 onResponse 后抛出的非致命异常，在此包装层不会再回调一次失败。
+public void onResponse(okhttp3.Call call, okhttp3.Response rawResponse) {
+  Response<T> response;
+  try {
+    response = parseResponse(rawResponse);
+  } catch (Throwable e) {
+    throwIfFatal(e);
+    callFailure(e);
+    return;
+  }
+
+  try {
+    callback.onResponse(OkHttpCall.this, response);
+  } catch (Throwable t) {
+    throwIfFatal(t);
+    t.printStackTrace(); // TODO this is not great
+  }
+```
+
+实际的调用方向是 `OkHttpCall.createRawCall` 先要求 `RequestFactory.create` 生成 Request，再把结果交给 **Call.Factory**。若必填 Path 参数为空，第一步就可能抛错，底层工厂不会拿到合法 Request。若服务已回 200 却给出无法转换的正文，底层调用已经完成了 HTTP 往返，失败落在 `parseResponse`。若 UI 回调自身抛错，再重试整次 HTTP 反而可能产生重复副作用。
+
+还要区分是否经默认 executor 包装：在另一个 executor 稍后运行的用户代码，不在当前同步 try 块的调用栈里。故障日志至少标上“构建、传输、转换、回调执行”之一；`onFailure` 这个方法名本身不能证明断网。
 
 ## 设计模式与取舍
 

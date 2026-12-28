@@ -14,4 +14,8 @@ SupervisorJob 下只有一个 launch，里面再 launch 两个子任务，其中
 
 如何让头像失败仍展示列表，同时不吞掉离页取消？
 
+## 4. 父级已经取消
+
+普通 coroutineScope 里，async 子任务已经用普通异常取消了父 Job。接着把 await 抛出的异常捕获，父 Job 能回到 Active 吗？
+
 [回讲义](../lessons/06-job.md) · 做完再看 [独立答案](../answers/06-job.md)

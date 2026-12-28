@@ -14,4 +14,8 @@
 
 怀疑某个初始化器拖慢了首屏，怎样验证？
 
+## 4. 初始化时机
+
+将读取 Intent 的属性改成 by lazy，但在 init 中打印它，可以确保在 attach 后执行吗？
+
 [回讲义](../lessons/11-activity.md) · 做完再看 [独立答案](../answers/11-activity.md)

@@ -6,6 +6,8 @@
 
 同一页同时加载头像和列表，头像失败为什么把列表也取消了？先画直接父子边，再看异常的种类。`async` 返回 Deferred，并不天然隔离失败。
 
+> **源码范围**：kotlinx.coroutines 1.10.2。
+
 ## 先走调用链
 
 ```text
@@ -77,6 +79,33 @@ list.close(LIST_CHILD_PERMISSION)
 ```
 
 后文还有关闭子列表后再次查找的步骤，防止检查期间新增孩子。`cancel()` 发请求，`join()` 等结束，`cancelAndJoin()` 才合并两步。CPU 循环要主动 `ensureActive()` 或提供可取消挂起点；普通 Java 阻塞 API 需要自己的中断或取消方案。
+
+### 为什么 catch 放在 await 旁边仍救不回兄弟任务？
+
+对比两个父子图，只改一个地方：把 A、B 的**直接父级**从 `coroutineScope` 换成 `supervisorScope`。B 是 `async`，错误已被储存在 Deferred 中；这不代表父子关系停止生效。
+
+**源码 · kotlinx-coroutines-core-jvm:1.10.2**　`co!commonMain/JobSupport.kt:344-352`
+
+```kotlin
+// 导读：没有有效父句柄时直接按取消类型处理。存在父句柄时先调用 parent.childCancelled，不能把逻辑或右侧的取消判断当作阻断上报。
+val isCancellation = cause is CancellationException
+val parent = parentHandle
+// No parent -- ignore CE, report other exceptions.
+if (parent === null || parent === NonDisposableHandle) {
+    return isCancellation
+}
+
+// Notify parent but don't forget to check cancellation
+return parent.childCancelled(cause) || isCancellation
+```
+
+| 时点 | 普通父 | 监督父 |
+|---|---|---|
+| A 挂起，B 抛 IOException | 失败先使父进入取消，继而取消 A | 直接父不因 B 的失败而失败 |
+| 主体从 B.await 收到异常并捕获 | 捕获不是“撤销父取消”，后续挂起还会检查 Job | 若在主体内处理好异常，可以继续等 A |
+| 让异常逃出主体 | 整个作用域失败 | 这回失败的是主体自身，也会取消 A |
+
+再看这一方法开头的 `isScopedCoroutine` 特判（338 行）：作用域构建器本身的异常由调用栈恢复给调用者，不能把所有上下行都简化成“无条件递归 cancelParent”。诊断时给出 Job 的直接父级、异常类别与抛出位置，再决定在哪里降级。
 
 ## 设计模式与取舍
 

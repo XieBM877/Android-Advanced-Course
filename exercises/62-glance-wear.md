@@ -14,4 +14,8 @@
 
 手表进入 ambient 后耗电高，先查什么？
 
+## 4. 边界版本
+
+Responsive 在 API 31 和 32 上收到同一个 resize，为什么不能都按 S 及以上提前返回？
+
 [回讲义](../lessons/62-glance-wear.md) · 做完再看 [独立答案](../answers/62-glance-wear.md)

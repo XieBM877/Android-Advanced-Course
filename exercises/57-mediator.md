@@ -14,4 +14,8 @@
 
 旧 APPEND 在新 REFRESH 成功后才到，怎么防混页？
 
+## 4. 排队时的 false
+
+初始化要求先刷新，追加需求已被登记但未启动。刷新后来返回 endOfPaginationReached=true，还必须发原来的 APPEND 吗？
+
 [回讲义](../lessons/57-mediator.md) · 做完再看 [独立答案](../answers/57-mediator.md)

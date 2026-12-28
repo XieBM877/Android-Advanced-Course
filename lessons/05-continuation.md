@@ -6,6 +6,8 @@
 
 一个 `suspend` 函数有时在原栈直接返回，有时稍后从回调继续。不要预设“暂停了线程”。真正保存的是剩余计算需要的状态，而线程可以去做别的事。
 
+> **源码范围**：Kotlin/JVM stdlib 2.1.10。
+
 ## 先走调用链
 
 ```text
@@ -82,6 +84,31 @@ releaseIntercepted() // this state machine instance is terminating
 从 Java 视角可以用 `Object read(Continuation<? super String> next)` 理解 JVM 降低后的形状（示意，不是实际反编译）。返回 Object 是为了容纳结果或特殊标志；编译器把跨挂起点要用的局部量保存在状态机中。恢复时由 label 决定从哪里继续，底层循环还会向上交付完成结果。**调用回调的线程**不必是**执行后续业务的线程**，拦截后的 continuation 可以重新调度。
 
 `suspendCoroutine` 本身不是取消协议。可取消的一次性 API 通常用 `suspendCancellableCoroutine`，注册取消清理，并保证重复回调、注册与取消竞态下资源只交付或释放一次；多次发值应换流模型。
+
+### 三层 suspend 调用怎样把一个失败交回最外层？
+
+假设 `render → load → read` 三层都需要在挂起点之后做事，因而各自有状态机。不要把暂停理解成 JVM 栈一直停在 `read` 上：挂起时这段同步栈可以返回，跨挂起点需要的状态由对象与 `completion` 链保存。
+
+**源码 · kotlin-stdlib:2.1.10**　`kt!jvmMain/kotlin/coroutines/jvm/internal/ContinuationImpl.kt:40-48`
+
+```kotlin
+// 导读：当前状态机确实完成后才释放拦截资源。下一层仍是 BaseContinuationImpl 时更新循环变量，遇到别的实现才从接口交出去。
+if (completion is BaseContinuationImpl) {
+    // unrolling recursion via loop
+    current = completion
+    param = outcome
+} else {
+    // top-level completion reached -- invoke and return
+    completion.resumeWith(outcome)
+    return
+}
+```
+
+1. `read` 回调给出数据，`invokeSuspend` 执行后半段。若又遇到一个真实挂起点，前文第 34 行直接返回，**此时不能向 load 报完成**。
+2. 若后半段抛解析异常，前文的 catch 把失败装进 Result。这里的 `param` 是下一层恢复的输入，不是整个页面的最终状态。
+3. 若 load 的挂起调用在 `try` 内，恢复时可以处理异常并返回缓存值；render 接到的就可能是成功。若没有恢复策略，失败继续上交。
+
+循环展开的是连续完成时的递归，不表示每次都切换线程。与 [36 的字节码](36-jvm-abi.md) 对照，纯尾调用可以没有独立一层；以上三层是刻意写出后续逻辑的例子。
 
 ## 设计模式与取舍
 

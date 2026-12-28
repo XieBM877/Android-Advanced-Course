@@ -14,4 +14,8 @@
 
 A 页返回时结果偶发丢失，怎样验证 key 是否稳定？
 
+## 4. 二次保存
+
+K 曾保存为 7，本次已 consume 且没有注册同名 provider。若正常再次保存，下一轮还会因为上一次的 7 而读到 K 吗？
+
 [回讲义](../lessons/52-savedstate.md) · 做完再看 [独立答案](../answers/52-savedstate.md)

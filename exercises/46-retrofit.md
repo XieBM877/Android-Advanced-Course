@@ -14,4 +14,8 @@
 
 首页首调慢，怎样区分反射解析还是网络慢？
 
+## 4. 继承接口
+
+Child 不声明任何方法，只继承 Base 的错误抽象 HTTP 方法。为什么开启 eager 仍值得调用该继承方法做测试？
+
 [回讲义](../lessons/46-retrofit.md) · 做完再看 [独立答案](../answers/46-retrofit.md)

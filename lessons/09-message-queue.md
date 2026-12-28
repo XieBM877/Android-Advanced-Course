@@ -6,6 +6,8 @@
 
 普通消息等了很久，后来投的帧消息却先执行。把队列看成两次筛选：先选**允许通过**的候选，再看它是否**已经到点**。两个条件缺一不可。
 
+> **源码范围**：Android SDK 35 rev 1。本课是旧链表路径，不能把 mMessages 的判断套在 DeliQueue 上。
+
 ## 先走调用链
 
 ```text
@@ -86,6 +88,51 @@ void doTraversal() {
 ```
 
 主线程在当前 `doFrame` 里同步执行多个阶段。移除 barrier 只影响下次选取，不会打断正在执行的 traversal。屏障也不能抢占之前耗时 100 ms 的普通回调。60 Hz 的周期约 16.67 ms，120 Hz 约 8.33 ms，这只是周期，不是每个业务回调独占的预算。
+
+### 队列没消息可交付，就一定会执行 IdleHandler 吗？
+
+先限定 SDK 35 旧链表的 `next()`，不是第 40 课的 DeliQueue。一个指针指向**物理队头**，另一个局部变量可以跳过屏障去找异步候选；两者不是同一件事。
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!android/os/MessageQueue.java:400-408`
+
+```java
+// 导读：空闲回调的条件读的是 mMessages，而非跳过屏障后选出的 msg。没有待运行 idler 时置 mBlocked，回到轮询。
+if (pendingIdleHandlerCount < 0
+        && (mMessages == null || now < mMessages.when)) {
+    pendingIdleHandlerCount = mIdleHandlers.size();
+}
+if (pendingIdleHandlerCount <= 0) {
+    // No idle handlers to run.  Loop and wait some more.
+    mBlocked = true;
+    continue;
+}
+```
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!android/os/MessageQueue.java:422-433`
+
+```java
+// 导读：回调返回 false 才从注册列表移除。返回 true 是下轮仍保留，不是要求在同一次空闲中忙循环。
+boolean keep = false;
+try {
+    keep = idler.queueIdle();
+} catch (Throwable t) {
+    Log.wtf(TAG, "IdleHandler threw exception", t);
+}
+
+if (!keep) {
+    synchronized (this) {
+        mIdleHandlers.remove(idler);
+    }
+}
+```
+
+| 当前 uptime=120，首次检查 | 可交付任务 | 这条空闲判断 |
+|---|---|---|
+| 物理队头为空 | 无 | 可准备已注册的 idler |
+| 队头是普通消息，when=160 | 无 | 也可能执行 idler |
+| 队头是已生效屏障 100，后有普通 110、异步 160 | 无 | 队头已到期，不会仅因没有候选就进入 idler |
+
+假设第二行的 idler 在主线程跑了 70 ms，消息即使 160 到期也要等到约 190 才能继续。空闲回调不是后台调度器。发送方也没有每次 enqueue 都唤醒：若阻塞中且新消息成为更早队头，615 行据 `mBlocked` 决定；屏障后插入异步消息时还要考虑前面是否已有更早异步候选。少一次无意义的 nativeWake 不等于少了一次投递。
 
 ## 设计模式与取舍
 

@@ -6,6 +6,8 @@
 
 用户点图标到 Application.onCreate 之间的空白，不全是业务代码。先确认系统能否复用目标进程。这里只走普通应用从 Zygote 派生的路径，不把 USAP、WebView 或隔离进程强行串进来。
 
+> **源码范围**：Android 17 QPR2 · frameworks/base。
+
 ## 先走调用链
 
 ```text
@@ -45,7 +47,7 @@ app.setUsingWrapper(invokeWith != null
 mPendingStarts.put(startSeq, app);
 ```
 
-如果第一次启动在途，系统已发起第二次，旧启动的迟到结果不能错配到新请求。`ProcessList` 的 2744 行等位置会检查记录仍有效。这个模式与第 32 课拒绝过期响应同构，但执行者是系统而非页面。
+如果第一次启动还在进行，系统已发起第二次，旧启动的迟到结果不能错配到新请求。后文用 `ProcessList.isProcStartValidLocked` 的 3018–3029 行区分记录身份、等待状态和启动代次。这个问题与第 32 课拒绝过期响应类似，但执行者是系统而非页面。
 
 **源码 · android17-qpr2-release @ 008444ab4b0b**　`z!core/java/com/android/internal/os/ZygoteConnection.java:250-254`
 
@@ -99,6 +101,33 @@ Binder.restoreCallingIdentity(origId);
 ```
 
 AMS 有了应用线程接口才可以下发绑定工作。`ActivityManagerService.java:5877` 见 bindApplication。第 11 课是另一版本客户端的对照阅读，不把其行号强行拼进本次 QPR2 栈。Kotlin 顶层初始化也要按真实首次使用时机计费。
+
+### 两次启动都叫同一个进程名，系统怎样拒绝旧结果？
+
+**源码 · android17-qpr2-release @ 008444ab4b0b**　`base!services/core/java/com/android/server/am/ProcessList.java:3018-3029`
+
+```java
+// 导读：isProcStartValidLocked 不只看序列。记录身份不匹配、不再等待启动、当前代次更新都能产生失效理由。比较是大于，而非把所有不等都判为同一原因。
+if (mProcessNames.get(app.processName, app.uid) != app) {
+    if (sb == null) sb = new StringBuilder();
+    sb.append("No entry in mProcessNames;");
+}
+if (!app.isPendingStart()) {
+    if (sb == null) sb = new StringBuilder();
+    sb.append("pendingStart=false;");
+}
+if (app.getStartSeq() > expectedStartSeq) {
+    if (sb == null) sb = new StringBuilder();
+    sb.append("seq=" + app.getStartSeq() + ",expected=" + expectedStartSeq + ";");
+}
+```
+
+沿普通进程启动举例。系统先登记 `startSeq=41`，结果在路上；之后同一进程名和 UID 又登记 42。现在 41 的结果回来，至少有两种不同情况：
+
+1. 还是同一条记录，当前序列已为 42，`42 > 41`，旧请求过时。
+2. 进程表已换成新的记录，即使你只在日志里看到相同进程名，按对象身份检查仍会失败。若 pending 已结束，也不能把迟到的成功重复提交。
+
+不要把 `ProcessList.java:2742` 之后受 flag 控制的 app zygote PID 归属检查画成所有启动的必经路径。这里核的是业务上哪一轮启动仍有效；另一个检查关注 PID 现在归谁。回看第 32 课，屏幕 ID 和请求代次也不能彼此代替。
 
 ## 设计模式与取舍
 

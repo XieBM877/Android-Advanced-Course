@@ -14,4 +14,8 @@
 
 返回页面发两次请求，如何区分重复注册和冷流重启？
 
+## 4. 注册时重入
+
+owner 正在向 STARTED 推进，唯一观察者 A 在自己的 ON_START 内添加 B。为什么 B 在这段嵌套调用中不会直接推进到 STARTED？
+
 [回讲义](../lessons/19-lifecycle.md) · 做完再看 [独立答案](../answers/19-lifecycle.md)

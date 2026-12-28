@@ -14,4 +14,8 @@
 
 滚动后某行偶尔显示别人的选中状态，怎样定位？
 
+## 4. 复用计数
+
+滚动回来没有触发 onCreateViewHolder，能否断言本轮也没有 onBindViewHolder？
+
 [回讲义](../lessons/24-recycler.md) · 做完再看 [独立答案](../answers/24-recycler.md)

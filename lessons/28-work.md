@@ -6,6 +6,8 @@
 
 用户离开页面后仍要同步草稿，为什么不直接 `launch`？协程的 owner 消失，内存里的待办也会消失。WorkManager 保存工作描述并在条件允许时调度，不承诺某秒准时执行，更不保证外部副作用恰好一次。
 
+> **源码范围**：WorkManager 2.9.1。
+
 ## 先走调用链
 
 ```text
@@ -94,6 +96,34 @@ private void rescheduleAndResolve() {
 ```
 
 Java `Worker.doWork()` 是同步工作入口，`ListenableWorker.startWork` 有自己的调用和 Future 契约；Kotlin `CoroutineWorker` 可挂起且要配合取消。不要启动无主协程后就 return success。区分临时网络错误、需要用户修复的永久输入错误、任务被停止；周期工作和上面的一次性终态不同。
+
+### Retry 要等多久：用尝试次数算一遍
+
+**源码 · work-runtime:2.9.1**　`work!androidx/work/impl/model/WorkSpec.kt:503-511`
+
+```kotlin
+// 导读：这里只看一次性工作、处于退避状态、没有周期覆盖的分支。线性与指数使用的倍数不同，最终还受最大延迟限制。
+} else if (isBackedOff) {
+    val isLinearBackoff = backoffPolicy == BackoffPolicy.LINEAR
+    val delay =
+        if (isLinearBackoff) backoffDelayDuration * runAttemptCount else Math.scalb(
+            backoffDelayDuration.toFloat(),
+            runAttemptCount - 1
+        )
+            .toLong()
+    lastEnqueueTime + delay.coerceAtMost(WorkRequest.MAX_BACKOFF_MILLIS)
+```
+
+设基数 30 秒，第一次运行时尝试计数已增加为 1。每次都返回 Retry，不考虑上限、额外约束和调度延迟。表中写的是**从这一次重新入队的时间算起**，不是从第一次创建任务起累计的时刻。
+
+| 本轮尝试次数 | 线性等待 | 指数等待 |
+|---:|---:|---:|
+| 1 | 30 秒 | 30 秒 |
+| 2 | 60 秒 | 60 秒 |
+| 3 | 90 秒 | 120 秒 |
+| 4 | 120 秒 | 240 秒 |
+
+如果第 3 次失败在 10:00 重新入队，指数策略最早约 10:02 再尝试；10:02 网络不满足，仍不会因此强行运行。只观察前两次失败无法区分两种策略。永久参数错误若也一律 retry，只会留下积压；明确哪些错误可恢复，给用户可见的修复出口。
 
 ## 设计模式与取舍
 

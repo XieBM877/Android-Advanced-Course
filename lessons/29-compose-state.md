@@ -6,6 +6,8 @@
 
 `mutableStateOf(mutableListOf())` 里 add 了元素，屏幕为什么不动？先分清 Compose 追踪的对象：读的是哪个 State、写有没有经过它的 setter、读发生在哪个阶段。
 
+> **源码范围**：Compose Runtime 1.7.5。
+
 ## 先走调用链
 
 ```text
@@ -55,13 +57,21 @@ override var value: T
 教学对照（Kotlin）：
 
 ```kotlin
-val wrong = remember { mutableStateOf(mutableListOf<String>()) }
-wrong.value.add("A")                 // 改的是普通 List，没走 State.value 的 setter
-var rows by remember { mutableStateOf(listOf<String>()) }
-rows = rows + "A"                    // 新快照和原值不同；注意在点击回调里改，不在组合体里循环写
+// 分成两个独立的 Composable 观察，避免正确组的更新顺带重组错误组。
+@Composable fun MutableRows() {
+    val wrong = remember { mutableStateOf(mutableListOf<String>()) }
+    val count = wrong.value.size
+    Button(onClick = { wrong.value.add("A") }) { Text("$count") }
+}
+
+@Composable fun SnapshotRows() {
+    var rows by remember { mutableStateOf(listOf<String>()) }
+    val count = rows.size
+    Button(onClick = { rows = rows + "A" }) { Text("$count") }
+}
 ```
 
-上面把声明和回调动作相邻展示，不能整段放进每次组合执行的函数体。另一种选择是支持快照观察的 `mutableStateListOf`，但列表元素内部的普通可变字段仍不自动获得追踪。
+点击第一组只修改普通列表，没有经过 State 的 setter；第二组在点击时创建不同的列表并写回。另一种选择是支持快照观察的 `mutableStateListOf`，但列表元素内部的普通可变字段仍不自动获得追踪。
 
 **源码 · runtime-android:1.7.5**　`cmp!commonMain/androidx/compose/runtime/Composition.kt:891-899`
 
@@ -92,6 +102,38 @@ private fun invalidateScopeOfLocked(value: Any) {
 ```
 
 `Recomposer.kt:615–619,684–686` 展示重组计算与应用变更分开的过程。写入、快照应用、安排重组、实际绘制不保证一一对应。若在布局或绘制阶段才读取状态，可触发相应阶段更新而不必走同样的组合依赖。Java 模型即使改了 getter 返回值，也要经 Compose 能观察的桥梁发布。
+
+### 状态改变、重组计算、提交变更，为什么是三个断点？
+
+**源码 · runtime-android:1.7.5**　`cmp!commonMain/androidx/compose/runtime/Recomposer.kt:613-620`
+
+```kotlin
+// 导读：这里迭代的是待处理 composition，performRecompose 的非空结果才被加入待应用集合。不能把一次写入等同于一个 apply。
+while (toRecompose.isNotEmpty() || toInsert.isNotEmpty()) {
+    try {
+        toRecompose.fastForEach { composition ->
+            performRecompose(composition, modifiedValues)?.let {
+                toApply += it
+            }
+            alreadyComposed.add(composition)
+        }
+```
+
+**源码 · runtime-android:1.7.5**　`cmp!commonMain/androidx/compose/runtime/Recomposer.kt:681-686`
+
+```kotlin
+// 导读：对待提交集合执行 applyChanges。它把组合变更应用到目标，但不是显示系统的呈现回执。
+toApply.fastForEach { composition ->
+    toComplete.add(composition)
+}
+toApply.fastForEach { composition ->
+    composition.applyChanges()
+}
+```
+
+教学对照：同一份列表，标题读取数量，图标只读取选中颜色。若在父级先读取整个大对象，再把多个派生值下传，读取依赖会记在父级对应 scope；若仅在图标内部读取独立的颜色 State，失效起点就能不同。不能据此保证整棵子树一定跳过，因为参数变化、编译器生成的稳定性判断和其他依赖仍然参与。
+
+排查“数字不动”时先检查写入是否经过 setter 且不等价，再找谁在组合时读取了它，最后检查是否产生了可应用变化。排查“画面掉帧”则还要沿布局、绘制和渲染跟出去。把每次函数体中的 println 当作用户看见的帧数会混淆三层。
 
 ## 设计模式与取舍
 

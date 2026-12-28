@@ -6,6 +6,8 @@
 
 列表切到后台再回来，为什么又发一次请求？先把 owner 的**状态**、通知的**事件**、收集工作的 **Job** 分开。`repeatOnLifecycle` 重启的是代码块，不是把旧协程冻结后解冻。
 
+> **源码范围**：Lifecycle 2.8.7。JVM 实验用真实 LifecycleRegistry 和受控执行器；不是实机页面回调。
+
 ## 先走调用链
 
 ```text
@@ -104,6 +106,53 @@ viewLifecycleOwner.lifecycleScope.launch {
 ```
 
 监听生命周期的部分切到主线程，工作块保留调用 scope 的上下文；本例为 UI scope。若 `ui` 是冷流且构建体发请求，每次再进 START 都可能重发；若是长期共享的 StateFlow，新收集只需当前值。Java LifecycleEventObserver 同样可见事件，但手动管理订阅就要自己实现取消、串行和清理。
+
+### 在 A 的 ON_START 里注册 B，B 会立刻超过 A 吗？
+
+注册不是简单地把函数塞进列表。`LifecycleRegistry` 既有 owner 的目标，也为每个观察者保留一个独立状态。若注册发生在回调里，registry 的 state 可能已经是 STARTED，而 A 还在从 CREATED 过渡。
+
+**源码 · lifecycle-runtime-android:2.8.7**　`lc!jvmMain/androidx/lifecycle/LifecycleRegistry.jvm.kt:159-165`
+
+```kotlin
+// 导读：取目标、已有相邻观察者和当前父回调状态中适用的最小值，防止新观察者提前越过当前分发边界。
+private fun calculateTargetState(observer: LifecycleObserver): State {
+    val map = observerMap.ceil(observer)
+    val siblingState = map?.value?.state
+    val parentState =
+        if (parentStates.isNotEmpty()) parentStates[parentStates.size - 1] else null
+    return min(min(state, siblingState), parentState)
+}
+```
+
+**源码 · lifecycle-runtime-android:2.8.7**　`lc!jvmMain/androidx/lifecycle/LifecycleRegistry.jvm.kt:190-201`
+
+```kotlin
+// 导读：每次只向上走一个事件。回调可能再次注册或删除观察者，因此发完要重新算目标，而不是复用一次读到的值。
+val isReentrance = addingObserverCounter != 0 || handlingEvent
+var targetState = calculateTargetState(observer)
+addingObserverCounter++
+while (statefulObserver.state < targetState && observerMap.contains(observer)
+) {
+    pushParentState(statefulObserver.state)
+    val event = Event.upFrom(statefulObserver.state)
+        ?: throw IllegalStateException("no event up from ${statefulObserver.state}")
+    statefulObserver.dispatchEvent(lifecycleOwner, event)
+    popParentState()
+    // mState / subling may have been changed recalculate
+    targetState = calculateTargetState(observer)
+```
+
+假设 A 是唯一旧观察者，且回调没有其他改动：
+
+| 时点 | owner 目标 | A 已确认 | B 能走到哪里 |
+|---|---|---|---|
+| A 正在处理 ON_START | STARTED | CREATED | 新建时 INITIALIZED，先补 ON_CREATE |
+| A 的回调返回 | STARTED | STARTED | 后续向前遍历再让 B 收到 ON_START |
+| owner 收到 ON_STOP | CREATED | 等待下降 | 反向遍历先下调较新的 B |
+
+这里 `parentStates` 记录嵌套分发的上限，不是 Fragment 的父子层级。若 A 内部已经请求降到更低状态，应回到 `newEventOccurred` 重新推演，不能照抄表中后两行。`repeatOnLifecycle` 的重新启动正是建立在这些事件到达的时机上。
+
+**实测**：运行 `python3 labs/run.py lifecycle`。在 AndroidX 2.8.7 上，A 的 onStart 内部添加 B，先观察到 B 的 ON_CREATE，再从 addObserver 返回，然后才有 B 的 ON_START。下降顺序是 B、A。实验手动驱动 registry，不验证系统什么时候发事件。
 
 ## 设计模式与取舍
 

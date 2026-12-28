@@ -6,6 +6,8 @@
 
 ANR 栈顶是 `MessageQueue.nativePollOnce`，是不是主线程在 native 死锁？先把它当作一张照片：这**一刻**可能只是在等下一件事。要理解的不是空循环，而是怎样让线程在无事时不占 CPU、有事时又不会睡过头。
 
+> **源码范围**：Android 17 QPR2 · frameworks/base、Android 17 QPR2 · system/core、Android 17 QPR2 · bionic、Android Common Kernel 6.18。平台与内核分别锁定提交，不能据此认定某台设备运行此组合。
+
 ## 先走调用链
 
 ```text
@@ -248,6 +250,53 @@ if (likely(res > 0)) {
 ```
 
 **手推两个容易误判的窗口**：当前 uptime=100，原候选 300，150 时投进一个 160 到期、允许通过的任务。若已睡，门铃让 poll 提早返回；若写发生在进入 syscall 前，计数会保留，后续轮询能看到可读。150 时醒来并不意味着能提前执行 160 的任务，还需等约 10 ms。连续三次 write 可能合成一次 read，三条消息仍各自受时间与屏障检查。第 41 课专门证明：为什么 Java 端知道何时需要写门铃。
+
+### poll 返回一次，如何判断是门铃、超时还是别的 fd？
+
+前面选的是发送线程写 eventfd 的路径。实际调试还要核对 `pollInner` 的返回分类，否则看到一次 syscall 返回，容易错算成一次 Java 消息被唤醒。
+
+**源码 · android17-qpr2-release @ f27a8b52f9bf**　`utils!libutils/Looper.cpp:265-280`
+
+```cpp
+// 导读：eventCount 为负时先区别 EINTR 和其他错误；为零会走超时结果分支。这里的计数也可能来自上文跳过 syscall 的快速路径。
+    if (eventCount < 0) {
+        if (errno == EINTR) {
+            goto Done;
+        }
+        ALOGW("Poll failed with an unexpected error: %s", strerror(errno));
+        result = POLL_ERROR;
+        goto Done;
+    }
+
+    // Check for poll timeout.
+    if (eventCount == 0) {
+#if DEBUG_POLL_AND_WAKE
+        ALOGD("%p ~ pollOnce - timeout", this);
+#endif
+        result = POLL_TIMEOUT;
+        goto Done;
+```
+
+**源码 · android17-qpr2-release @ f27a8b52f9bf**　`utils!libutils/Looper.cpp:288-298`
+
+```cpp
+// 导读：正数表示有就绪事件。用 data.u64 的内部序号识别门铃，普通请求则另查注册表；只有门铃的可读分支进入 awoken。
+for (int i = 0; i < eventCount; i++) {
+    const SequenceNumber seq = eventItems[i].data.u64;
+    uint32_t epollEvents = eventItems[i].events;
+    if (seq == WAKE_EVENT_FD_SEQ) {
+        if (epollEvents & EPOLLIN) {
+            awoken();
+        } else {
+            ALOGW("Ignoring unexpected epoll events 0x%x on wake event fd.", epollEvents);
+        }
+    } else {
+        const auto& request_it = mRequests.find(seq);
+```
+
+例如 Java 正准备等到 200，时刻 150 有另一个已注册输入 fd 就绪。此时可以先处理该 fd 的回调，原先 200 才到期的 Message 不会因此提前执行。反过来，Java 连续处理多个已到期消息时，优化分支可能连实际的零超时 syscall 都跳过。**统计 epoll 次数、门铃读次数、Handler 分发次数，三列本来就不必相等。**
+
+源码追踪时分清 `eventCount`、`pollInner` 的内部结果和 Java JNI 入口：后者在本例返回 void，Java 不会从 native 返回值里取出要执行的 Runnable。用本机 Linux 实验能验证计数行为，无法据此证明 libutils 对普通 fd 的回调次数。
 
 ## 设计模式与取舍
 

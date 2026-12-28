@@ -6,6 +6,8 @@
 
 “我这台手机启动快了 100 ms”不足以批准上线。先写一个能被推翻的假设：把非关键初始化移出首屏后，同一设备组冷启动 p95 降低，同时首次点击、内存和错误率没有不可接受的退化。
 
+> **源码范围**：Benchmark Macro 1.3.4、Android SDK 35 rev 1。性能采样与引用队列按不同问题读，不是同一调用栈。
+
 ## 先走调用链
 
 ```text
@@ -87,6 +89,35 @@ private Reference<? extends T> reallyPollLocked() {
 ```
 
 跟踪已销毁 View 时，保留带标签的弱引用对象而非强持有 View；在合理观察窗口后检查仍存活的实例，再看 heap dump 到 GC root 路径。排除配置保留、转场或调试工具持有。Java 匿名内部类与 Kotlin 闭包都可能造成 `长寿命对象 → listener → 旧 View`。别把单次显式 GC 当证明。
+
+### 脚本写了十轮，日志却出现十一次甚至更多，应该删掉哪条？
+
+**源码 · benchmark-macro:1.3.4**　`bm!androidx/benchmark/macro/Macrobenchmark.kt:282-298`
+
+```kotlin
+// 导读：开启方法跟踪时可额外跑一个 phase，iterations 为 1，使用单独的 profiler 且 metrics 为空。它仍可执行相同的操作块。
+if (requestMethodTracing) {
+    outputs +=
+        runPhase(
+            uniqueName = uniqueName,
+            packageName = packageName,
+            macrobenchmarkPackageName = macrobenchPackageName,
+            // We should open up an API to control the number of iterations here.
+            // Run profiling for 1 additional iteration.
+            iterations = 1,
+            startupMode = startupModeMetricHint,
+            scope = scope,
+            profiler = MethodTracingProfiler(scope),
+            metrics = emptyList(), // Nothing to measure
+            perfettoConfig = perfettoConfig,
+            perfettoSdkConfig = perfettoSdkConfig,
+            setupBlock = setupBlock,
+            measureBlock = measureBlock
+```
+
+第一个来源是编译准备阶段可能调用操作，第二个来源是正式测量，第三个来源才是可选的额外方法跟踪。故不能无条件“去掉第一条”或把所有业务日志平均。按 phase、iteration、目标进程启动序号关联 trace 与正式指标，再标记未成功完成的轮次。
+
+教学样本：十次正式启动耗时为 `410,420,420,425,430,430,435,440,460,900 ms`。若采用 nearest-rank，p95 取第 `ceil(10×0.95)=10` 个，即 900 ms。改插值方法会有不同数值；这里不是声称 Benchmark 默认采用这一计算方法。900 可能是实际慢启动，不应为了平均值好看就剔除。另一次带跟踪的 1300 ms 则属于不同采集条件，应该单独看栈，不并入这组样本。
 
 ## 设计模式与取舍
 

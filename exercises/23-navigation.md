@@ -14,4 +14,8 @@ Home → A(1) → A(2)，均普通入栈，各 entry 取同一个 VM 类默认 k
 
 底部标签往返丢失滚动位置，应从哪几层查？
 
+## 4. 包装与身份
+
+在普通目的地 singleTop 成功的路径，entry 对象换了、id 没变。用相同 key 和类型查询 VM 就一定重新构造吗？
+
 [回讲义](../lessons/23-navigation.md) · 做完再看 [独立答案](../answers/23-navigation.md)

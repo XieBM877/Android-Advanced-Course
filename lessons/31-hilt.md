@@ -6,6 +6,8 @@
 
 项目接入 Hilt 之后，谁决定 ViewModel 是不是同一份？先有 AndroidX 的 store 查询，再有未命中时的创建。Hilt 管依赖如何组装，不替代第 20 课的身份规则。
 
+> **源码范围**：Hilt Android 2.56.2。这里读 Dagger/Hilt 的创建入口；是否需要创建先由 AndroidX 决定。
+
 ## 先走调用链
 
 ```text
@@ -87,6 +89,37 @@ public Object generatedComponent() {
         component = createComponent();
       }
 ```
+
+### 构造器参数改成运行时输入，为什么换了参数还拿到旧对象？
+
+**源码 · hilt-android:2.56.2**　`hilt!dagger/hilt/android/internal/lifecycle/HiltViewModelFactory.java:141-159`
+
+```java
+// 导读：这才是 assisted 路径。存在 assistedFactory 但无创建回调会报错；普通和辅助绑定同时出现也不是任选其一。
+} else {
+  if (provider == null) {
+    if (creationCallback == null) {
+      throw new IllegalStateException(
+          "Found @HiltViewModel-annotated class "
+              + modelClass.getName()
+              + " using @AssistedInject but no creation callback"
+              + " was provided in CreationExtras.");
+    } else {
+      return (T) creationCallback.invoke(assistedFactory);
+    }
+  } else {
+    // Creation callback could be null or non-null.
+    throw new AssertionError(
+        "Found the @HiltViewModel-annotated class "
+            + modelClass.getName()
+            + " in both the multi-bindings of "
+            + "@HiltViewModelMap and @HiltViewModelAssistedMap.");
+  }
+```
+
+先排除 Store 命中，再看构造。假设同一个 owner 和 key 第一次拿详情 VM，创建回调把 id=7 送入辅助工厂。下一次只是把回调里的 id 改为 8，并未改变 store 或 key，Provider 可以在进入 Hilt 之前直接返回原 VM，新的回调一次也不会执行。**创建参数不是可观察输入。**
+
+需要同一 VM 更新内容，给它明确的选择事件；需要两份独立详情状态，选合适的页面 entry 或独立 key，并评估旧实例清理。进程恢复时，纯运行时回调和对象也不会自动进入 Bundle，必要的稳定 ID 要走可恢复的数据路径。诊断记录“有没有 create”比先翻完整生成图更快。
 
 ## 设计模式与取舍
 

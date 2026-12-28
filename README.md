@@ -4,7 +4,9 @@
 
 **[打开完整内容目录](CONTENTS.md)** · [学习计划与阶段验收](ROADMAP.md) · [源码地图](SOURCES.md) · [离线实验](labs/README.md)
 
-共 **64 课、192 道独立练习、289 段可核对源码**。每课有 Mermaid 时序图、文字调用链、源码导读、设计模式和六项原则、易错点与验证方法；题面和答案分别保存在 `exercises/`、`answers/`。先做题再从题面进入答案。
+共 **64 课、263 道独立练习、432 段可核对源码**。每课有 Mermaid 时序图、文字调用链、源码导读、设计模式和六项原则、易错点与验证方法；题面和答案分别保存在 `exercises/`、`answers/`。先做题再从题面进入答案。
+
+**温习时怎么查漏**：第 01 课有 11 道分支推演；第 02–64 课的第 4 题都针对一个容易被简化错的条件。先闭卷做这道题，再回讲义的「设计模式与取舍」之前读对应反例。答题时说清版本、初始状态、关键判断，以及只改一个条件后结果是否改变。
 
 ## 从哪里开始
 
@@ -28,9 +30,9 @@
 
 ## 证据与工具
 
-- [源码定位与版本](SOURCES.md)：固定版本，289 段连续短摘录，来自 132 个源文件。SDK 35 中的 Java/Framework、Kotlin stdlib 2.1.10、协程 1.10.2、AOSP Android 17 QPR2、Android Common Kernel 6.18、OkHttp 4.10.0/5.3.2、Retrofit 3.0.0 和各自注明版本的 AndroidX，不是依赖升级建议。
+- [源码定位与版本](SOURCES.md)：固定版本，432 段连续短摘录，来自 141 个源文件。第 01 课对读 OpenJDK 7u80、8u402 与 Android SDK 35。其余样本包括 SDK 35 中的 Java/Framework、Kotlin stdlib 2.1.10、协程 1.10.2、AOSP Android 17 QPR2、Android Common Kernel 6.18、OkHttp 4.10.0/5.3.2、Retrofit 3.0.0 和各自注明版本的 AndroidX，不是依赖升级建议。
 - [六项设计原则与模式](DESIGN.md)：用一个搜索页演示如何评审，区分源码事实与改造建议。
-- [离线实验](labs/README.md)：不用搭 Android 工程也能验证 Java、Kotlin、Retrofit 和 OkHttp 的部分行为，以及队列交错模型和 SQLite 回滚。设备断点和系统时序是独立练习。
+- [离线实验](labs/README.md)：不用搭 Android 工程也能验证 Java、Kotlin、Lifecycle、LiveData、Retrofit、OkHttp 和 Okio 的部分行为，以及队列交错模型和 SQLite 回滚。设备断点和系统时序是独立练习。
 - [第 32 课 · 综合实战](lessons/32-feed.md)：把慢请求、进程与页面边界、响应关闭、数据库提交串起来。它是设计演练，不是已发布的 Android 应用。
 - [优化后的主提示词](agent.md) 与 [仓库入口约定](AGENTS.md)：后续可直接要求“按主提示词继续补读某个专题”，保留相同的出处、练习与验证规则。
 

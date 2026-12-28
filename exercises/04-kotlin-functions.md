@@ -14,4 +14,8 @@
 
 如何验证首屏的卡顿是否来自委托？
 
+## 4. 单次发布
+
+两个线程都已开始执行 PUBLICATION 初始化函数，先算完的 A 在 CAS 前暂停，B 发布成功。A 最后读到谁的对象？
+
 [回讲义](../lessons/04-kotlin-functions.md) · 做完再看 [独立答案](../answers/04-kotlin-functions.md)

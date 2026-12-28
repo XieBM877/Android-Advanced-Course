@@ -6,6 +6,8 @@
 
 把 OkHttp 从 4.x 换到 5.x，为什么服务端只收到一次 GET，设备上却有多次 connect？连接候选竞速不是重放业务请求。再往下，复用 HTTP/2 也不代表所有流永不相互影响。
 
+> **源码范围**：OkHttp 5.3.2、OkHttp 4.10.0。主读 5.x 的快速回退路径，4.10.0 仅做对照。
+
 ## 先走调用链
 
 ```text
@@ -108,6 +110,38 @@ while (writeBytesTotal >= writeBytesMaximum) {
 ```
 
 有 12 KiB 待发，流剩 8 KiB、连接剩 3 KiB、帧限制不更小，此刻最多发 3 KiB。对端消费与窗口更新会影响后续进度。流级限制有助于隔离单个慢流；总窗口、带宽和 TCP 仍共享。一个流卡住不等于所有流必停，连接层受限时又可能多流一起等。重置一条流也不能被当成整个连接已断。
+
+### 只给一条流增加额度，为什么连接仍然发不出去？
+
+**源码 · okhttp-jvm:5.3.2**　`ok5!commonJvmAndroid/okhttp3/internal/http2/Http2Stream.kt:690-695`
+
+```kotlin
+// 导读：流自己的写入上限随 delta 更新。正增量可以唤醒等待者，但并不同时增加连接级额度。
+fun addBytesToWriteWindow(delta: Long) {
+  writeBytesMaximum += delta
+  if (delta > 0L) {
+    notifyAll()
+  }
+}
+```
+
+**源码 · okhttp-jvm:5.3.2**　`ok5!commonJvmAndroid/okhttp3/internal/http2/Http2Connection.kt:189-196`
+
+```kotlin
+// 导读：反过来看接收方向：本连接累计未确认读取量达到阈值后，安排 streamId 为 0 的 WINDOW_UPDATE，通知对端增加连接级空间。
+internal fun updateConnectionFlowControl(read: Long) {
+  withLock {
+    readBytes.update(total = read)
+    val readBytesToAcknowledge = readBytes.unacknowledged
+    if (readBytesToAcknowledge >= okHttpSettings.initialWindowSize / 2) {
+      writeWindowUpdateLater(0, readBytesToAcknowledge)
+      readBytes.update(acknowledged = readBytesToAcknowledge)
+    }
+```
+
+**不要把上下两个片段当成同一个端点同一方向的连续调用。** 假设客户端向服务端上传。客户端流 S 已经有 8 KiB 可写，但本连接总额度为 0。服务端只向 S 发送流级更新后，客户端可以通过流检查，仍会在总窗口等待。等对端再发连接级更新且仍有可用配额时，这条流才可能继续。多个上传流都要竞争同一总额。
+
+把方向倒过来看下载，读取慢可能推迟确认，但“应用暂时没读”不必然等于“立刻阻塞其他流”，中间有缓冲、已发更新与其他流消费。结合 `streamId`、两层窗口、DATA 帧和读取时间判断，不要把 `maxRequestsPerHost` 当成字节额度。
 
 ## 设计模式与取舍
 

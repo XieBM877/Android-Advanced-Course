@@ -6,6 +6,8 @@
 
 两个协程同时把计数加一，为什么有的写法最后是 1，有的是 2？关键不是有没有调用 updateData，而是**读取旧值和计算新值是否在同一个受保护的变换里**。
 
+> **源码范围**：DataStore Core 1.1.1。
+
 ## 先走调用链
 
 ```text
@@ -97,6 +99,46 @@ storageConnection.writeScope {
 ```
 
 只用与同一文件和进程模型匹配的实例管理方式。多进程访问需显式匹配相应实现，不能靠两个普通单进程实例互相感知。Java 调用者可把 suspend/Flow 封在明确的适配层，不应在 UI 上阻塞取 first。
+
+### 为什么写入请求已经入队，调用方仍然可能收到异常？
+
+**源码 · datastore-core-android:1.1.1**　`ds!commonMain/androidx/datastore/core/DataStoreImpl.kt:238-246`
+
+```kotlin
+// 导读：消息由写入方取出后才看当前缓存状态。完成回执包住计算的 Result，offer 成功不是变换成功。
+private suspend fun handleUpdate(update: Message.Update<T>) {
+    update.ack.completeWith(
+        runCatching {
+            val result: T
+            when (val currentState = inMemoryCache.currentState) {
+                is Data -> {
+                    // We are already initialized, we just need to perform the update
+                    result = transformAndWrite(update.transform, update.callerContext)
+                }
+```
+
+**源码 · datastore-core-android:1.1.1**　`ds!commonMain/androidx/datastore/core/DataStoreImpl.kt:248-260`
+
+```kotlin
+// 导读：这里的三等号比较状态对象身份。若排队期间已经见到另一轮初始化失败，不让这一批旧请求盲目重复初始化。
+is ReadException, is UnInitialized -> {
+    if (currentState === update.lastState) {
+        // we need to try to read again
+        readAndInitOrPropagateAndThrowFailure()
+
+        // We've successfully read, now we need to perform the update
+        result = transformAndWrite(update.transform, update.callerContext)
+    } else {
+        // Someone else beat us to read but also failed. We just need to
+        // signal the writer that is waiting on ack.
+        // This cast is safe because we can't be in the UnInitialized
+        // state if the state has changed.
+        throw (currentState as ReadException).readException
+```
+
+举例：冷启动时两次更新 A、B 都看见初始状态 U。A 先执行读取并失败，缓存变成读错误 E。B 轮到时 `E !== U`，本轮可以直接把已有读取失败传给 B，而不调用 B 的 transform。稍后新请求 C 是在 E 上提交，若处理时仍然是同一份 E，就能再次尝试读取。
+
+再区分“读失败”和“变换失败”：若当前已经有有效 Data，transform 先抛异常，这条路径不会走到本次 writeData。回执异常不代表执行者丢了消息。用日志分别记录入队、进入 transform、写入与调用方恢复；不要把上游读取失败统计成业务计算失败。
 
 ## 设计模式与取舍
 

@@ -8,6 +8,7 @@ import re
 import sys
 import textwrap
 import zipfile
+from collections import defaultdict
 from functools import lru_cache
 from pathlib import Path
 
@@ -65,10 +66,38 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
+def question_titles(path):
+    body = read(path).split('**自评**')[0].split('[回讲义]')[0].split('[回到讲义]')[0]
+    sections = re.split(r'^## (\d+)\. ([^\n]+)\n', body, flags=re.M)
+    titles = []
+    for number, title, content in zip(sections[1::3], sections[2::3], sections[3::3]):
+        require(int(number) == len(titles) + 1 and content.strip(), f'{path.name} 题号不连续或正文为空：{number}')
+        titles.append(title)
+    return titles
+
+
+def check_source_index(expected):
+    # Both version rows and per-file attribution rows carry a lesson-number index.
+    seen = set()
+    for line in read(ROOT / 'SOURCES.md').splitlines():
+        if not line.startswith(('| `', '| [`')):
+            continue
+        columns = line.split(' | ')
+        key = columns[0].split('`')[1]
+        require(key in expected and key not in seen, f'SOURCES.md 多余或重复的条目：{key}')
+        seen.add(key)
+        require(columns[-2] == '、'.join(sorted(expected[key])), f'SOURCES.md 课号不同步：{key}')
+        if '!' not in key:
+            require(columns[1] == f'`{SOURCES[key][0]}`', f'SOURCES.md 版本不同步：{key}')
+    require(seen == expected.keys(), f'SOURCES.md 缺少条目：{expected.keys() - seen}')
+
+
 def check_docs(lessons):
     expected = {p.name for p in lessons}
     roadmap = read(ROOT / 'ROADMAP.md')
     contents = read(ROOT / 'CONTENTS.md')
+    source_index = defaultdict(set)
+    question_count = 0
     ordered = re.findall(r'^\| \d+ \| \d+ \| .*?\]\(lessons/([^)]+)\)', contents, re.M)
     require(len(ordered) == len(expected) and set(ordered) == expected, '内容目录需逐课列出且无重复')
     require(ordered == re.findall(r'^- .*?\]\(lessons/([^)]+)\)', roadmap, re.M), '路线与目录顺序不同')
@@ -77,6 +106,9 @@ def check_docs(lessons):
         require(files == expected, f'{folder} 与讲义不匹配：{files ^ expected}')
     for i, lesson in enumerate(lessons, 1):
         name, md = lesson.name, read(lesson)
+        for _, key, file, *_ in EXCERPT.findall(md):
+            source_index[key].add(name[:2])
+            source_index[f'{key}!{file}'].add(name[:2])
         position = ordered.index(name)
         for peer in (position - 1, position + 1):
             if 0 <= peer < len(ordered):
@@ -91,10 +123,13 @@ def check_docs(lessons):
             require('## ' + section in md, f'{name} 缺少 {section}')
         for principle in ('SRP', 'OCP', 'LSP', 'ISP', 'DIP', 'LoD'):
             require(f'| {principle} |' in md, f'{name} 缺少 {principle}')
-        for folder in ('exercises', 'answers'):
-            questions = read(ROOT / folder / name)
-            require(re.findall(r'^## (\d+)\.', questions, re.M) == ['1', '2', '3'],
-                    f'{folder}/{name} 题号有误')
+        questions = question_titles(ROOT / 'exercises' / name)
+        answers = question_titles(ROOT / 'answers' / name)
+        require(len(questions) >= 4 and answers == questions, f'{name} 题数不足或题目与解析标题不匹配')
+        question_count += len(questions)
+        require(f'../exercises/{name}' in md, f'{name} 未链接本课练习')
+        require(f'../answers/{name}' in read(ROOT / 'exercises' / name), f'{name} 练习未链接本课解析')
+    check_source_index(source_index)
     for folder in ('.', 'labs', 'lessons', 'answers', 'exercises'):
         for path in (ROOT / folder).glob('*.md'):
             md = read(path)
@@ -103,6 +138,7 @@ def check_docs(lessons):
             for link in re.findall(r'\]\(([^)]+)\)', prose):
                 if '://' not in link and not link.startswith('#'):
                     require((path.parent / link.split('#')[0]).is_file(), f'{path} 断链：{link}')
+    return question_count, sum('!' in ref for ref in source_index)
 
 
 def check_excerpts(lesson, mode, context):
@@ -143,8 +179,10 @@ def main():
         if args.number is not None:
             parser.error('只有 show 接受课号')
         require(lessons, '未找到讲义')
-        check_docs(lessons)
+        questions, files = check_docs(lessons)
     total = sum(check_excerpts(p, args.mode, args.context) for p in lessons)
+    if args.mode != 'show':
+        print(f'题目与解析：{questions} 对；来源索引：{files} 个文件。')
     mode = '含原文核对' if args.mode != 'check' else '结构和链接，不含原文核对'
     print(f'通过：{len(lessons)} 课，{total} 段源码（{mode}）。')
 

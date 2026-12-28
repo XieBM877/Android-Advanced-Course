@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 
@@ -45,21 +46,51 @@ def compile_kt(out, runtime, *files):
 def inspect_abi(out):
     for cls in ('ApiShape', 'AbiLabKt'):
         bytecode = subprocess.check_output(['javap', '-cp', out, '-v', '-p', cls], text=True)
-        required = ('Signature:', 'Continuation') if cls == 'ApiShape' else ('tableswitch', 'throwOnFailure')
-        if not all(token in bytecode for token in required):
+        if cls == 'ApiShape':
+            method = bytecode.split(' users(', 1)[1].split('\n}', 1)[0]
+            valid = 'Signature:' in method and 'Continuation<? super java.util.List<java.lang.String>>' in method
+        else:
+            direct, resumed = bytecode.split(' direct(', 1)[1].split(' keepAcrossPause(', 1)
+            valid = 'tableswitch' not in direct and all(x in resumed for x in ('tableswitch', 'throwOnFailure', 'label:I'))
+        if not valid:
             sys.exit(f'{cls} 字节码形状与预期不一致')
         if target == 'abi':
             print(bytecode)
     print('36 OK  javap 核对泛型签名与挂起恢复状态机', flush=True)
 
 
+def lifecycle_lab(out):
+    # Use the AndroidX classes from official AARs without depending on transformed Gradle JAR names.
+    jars = [classpath(RUNTIME[:2] + ['androidx.arch.core:core-common:2.2.0',
+            'androidx.lifecycle:lifecycle-common-jvm:2.8.7', 'androidx.annotation:annotation-jvm:1.9.1'])]
+    for group, module, version in [('androidx.arch.core', 'core-runtime', '2.2.0'),
+            ('androidx.lifecycle', 'lifecycle-runtime-android', '2.8.7'),
+            ('androidx.lifecycle', 'lifecycle-livedata-core', '2.8.7')]:
+        archive = next((CACHE / group / module / version).glob('*/*.aar'), None)
+        if archive is None:
+            sys.exit(f'Gradle 缓存缺少 {module}:{version} AAR，见 labs/README.md。')
+        jar = Path(out) / f'{module}.jar'
+        with zipfile.ZipFile(archive) as z:
+            jar.write_bytes(z.read('classes.jar'))
+        jars.append(str(jar))
+    runtime = os.pathsep.join(jars)
+    run('javac', '-encoding', 'UTF-8', '--release', '17', '-cp', runtime, '-d', out, 'LifecycleLab.java')
+    run('java', '-cp', out + os.pathsep + runtime, 'LifecycleLab')
+
+
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('target', nargs='?', default='all', choices=('java', 'kotlin', 'abi', 'retrofit', 'all'))
+parser.add_argument('target', nargs='?', default='all', choices=('java', 'hashmap', 'kotlin', 'abi', 'retrofit', 'lifecycle', 'all'))
 target = parser.parse_args().target
 with tempfile.TemporaryDirectory(prefix='source-lab-') as out:
+    if target in ('hashmap', 'java', 'all'):
+        run('javac', '-encoding', 'UTF-8', '--release', '17', '-d', out, 'HashMapLab.java')
+        # Read-only inspection of java.util in this standalone JVM; no third-party jars.
+        run('java', '--add-opens=java.base/java.util=ALL-UNNAMED', '-cp', out, 'HashMapLab')
     if target in ('java', 'all'):
         run('javac', '-encoding', 'UTF-8', '--release', '17', '-d', out, 'JavaLab.java')
         run('java', '-cp', out, 'JavaLab')
+    if target in ('lifecycle', 'all'):
+        lifecycle_lab(out)
     if target in ('kotlin', 'abi', 'all'):
         runtime = classpath(RUNTIME)
         bridge = (HERE / 'FeedBridge.kt').read_text(encoding='utf-8').split('\n\n', 1)[1]

@@ -14,4 +14,8 @@
 
 大文件下载内存峰值接近文件大小，优先查什么？
 
+## 4. 部分读取
+
+同样遇到 6 字节后 EOF，require(8) 与 readFully(Buffer,8) 都抛错，能否从相同位置直接重试？
+
 [回讲义](../lessons/49-okio.md) · 做完再看 [独立答案](../answers/49-okio.md)

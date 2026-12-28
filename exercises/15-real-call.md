@@ -14,4 +14,8 @@
 
 客户端记录总耗时 5 秒，服务端仅 100 ms，如何拆账？
 
+## 4. 执行器拒绝
+
+Dispatcher 有空位但执行器已经关闭，onFailure 必须在一条新 worker 上执行吗？
+
 [回讲义](../lessons/15-real-call.md) · 做完再看 [独立答案](../answers/15-real-call.md)

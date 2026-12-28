@@ -14,4 +14,8 @@
 
 离开页面后服务器仍收到请求，如何查？
 
+## 4. 被放弃的组合
+
+把监听注册移到普通 remember 的计算函数中，另在 DisposableEffect 里注销，为什么有泄漏风险？
+
 [回讲义](../lessons/30-compose-effects.md) · 做完再看 [独立答案](../answers/30-compose-effects.md)

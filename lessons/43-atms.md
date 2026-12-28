@@ -6,6 +6,8 @@
 
 `startActivity()` 没抛异常，为什么屏幕还没出现？服务端决定启动、客户端创建 Activity、窗口获得资格和第一帧呈现，是四个不同的承诺。
 
+> **源码范围**：Android 17 QPR2 · frameworks/base。
+
 ## 先走调用链
 
 ```text
@@ -94,6 +96,42 @@ if (token == null) {
 ```
 
 典型事故是异步结果捕获了上一轮 Activity，旋转后用旧宿主显示对话框。Java 匿名类和 Kotlin lambda 都可能保留旧对象；把调用切回主线程只修线程，不修 owner。维护由当前活跃宿主消费的展示状态，避免检查与真正显示之间再次跨异步边界。
+
+### 有应用线程却仍然请求启动进程：检查与使用之间发生了什么？
+
+**源码 · android17-qpr2-release @ 008444ab4b0b**　`base!services/core/java/com/android/server/wm/ActivityTaskSupervisor.java:1209-1218`
+
+```java
+// 导读：正常调用返回就退出这段路径。若 IPC 抛出 RemoteException，记录疑似已死并清掉旧的名称和 PID 映射，而不是继续向同一个旧句柄发请求。
+    Slog.w(TAG, "Exception when starting activity "
+            + r.intent.getComponent().flattenToShortString(), e);
+}
+
+// If a dead object exception was thrown -- fall through to
+// restart the application.
+knownToBeDead = true;
+// Remove the process record so it won't be considered as alive.
+mService.mProcessNames.remove(wpc.mName, wpc.mUid);
+mService.mProcessMap.remove(wpc.getPid());
+```
+
+**源码 · android17-qpr2-release @ 008444ab4b0b**　`base!services/core/java/com/android/server/wm/ActivityTaskSupervisor.java:1219-1226`
+
+```java
+// 导读：另一个分支处理无宿主的 SDK sandbox Activity，明确中止。这是“没有宿主就一定拉新进程”的反例。
+} else if (ActivityTaskManagerService.isSdkSandboxActivityIntent(
+        mService.mContext, r.intent)) {
+    Slog.e(TAG, "Abort sandbox activity launching as no sandbox process to host it.");
+    r.finishIfPossible("No sandbox process for the activity", false /* oomAdj */);
+    r.launchFailed = true;
+    r.detachFromProcess();
+    return;
+}
+```
+
+把 `hasThread()` 当作某一时刻的观察，不是给下一步事务的存活担保。可复用路径可能在拿到记录后、事务送达前失去对端。此时既能看到一次复用尝试，也能看到随后冷启动的工作。只按用户点击次数对日志分组，会误判成重复点击或重复创建 UI。
+
+验证时记录目标进程身份、异常、是否走到 startProcessAsync、随后是否真正 attach，再接 WMS.addWindow。一个旧 PID 的错误与新 PID 的首帧可以属于同一次用户意图。别把远端死亡、窗口 token 无效与前置绘制被取消统称为白屏。
 
 ## 设计模式与取舍
 

@@ -14,4 +14,8 @@
 
 页面退出后仍被延迟任务引用，WeakReference 是否足够？
 
+## 4. 消息身份
+
+H1 和 H2 绑同一 Looper，分别 post 同一个 R。H1 在两条消息出队前调用 removeCallbacks(R)，会清掉几条？
+
 [回讲义](../lessons/08-handler.md) · 做完再看 [独立答案](../answers/08-handler.md)

@@ -6,6 +6,8 @@
 
 为什么 Android 要换一个用了很多年的队列？想象后台线程正在长链里找插入点，刚拿住监视器就被系统抢占。主线程即使已经有到期的输入或帧任务，也可能卡在同一把锁上。**优先级反转的代价是主线程被另一个线程的调度时机绑架，而不是链表本身慢这么简单。**
 
+> **源码范围**：Android 17 QPR2 · frameworks/base、Android 17 QPR2 · build/release、Android SDK 35 rev 1。Android 17 只跟 CombinedDeliMessageQueue，SDK 35 是旧实现对照。
+
 ## 先走调用链
 
 ```text
@@ -310,6 +312,51 @@ Looper 之后 drainFreelist 做物理清理；如果它已经赢得交付，remo
 | 代价 | 锁竞争和优先级反转 | CAS 热点、额外索引、内存、清理与 Looper 批处理尾延迟 |
 
 没有任何一步能让主线程并行执行两个 UI 回调。生产者更快也可能加速积压，所以还应在上游合并重复刷新。第 41 课检查去掉监视器后最容易被漏掉的睡眠竞态。
+
+### 已经把消息标成 REMOVED，为什么还需要 freelist？
+
+先做一个错误改造：让任何调用 removeCallbacks 的线程读到 `heapIndex` 后立刻在堆数组上 swap 并下沉。恰好 Looper 正在 siftUp，刚刚读出的下标可能已经属于另一条消息。若再用一把全局锁保护两边，就重新引入了本章想缩短的跨线程等待。
+
+**源码 · android17-qpr2-release @ 008444ab4b0b**　`base!core/java/android/os/MessageStack.java:258-273`
+
+```java
+// 导读：Looper 原子取走本批待清理链，保留 nextFree 再逐条摘除。清理时继续发生的删除可以进入下一批。
+public void drainFreelist() {
+    boolean shrinkSyncHeap = false;
+    boolean shrinkAsyncHeap = false;
+    Message current = (Message) sFreelistHead.getAndSetAcquire(this, null);
+    while (current != null) {
+        Message nextFree = current.nextFree;
+        current.nextFree = null;
+        if (maybeRemoveFromHeap(current)) {
+            if (current.isAsynchronous()) {
+                shrinkAsyncHeap = true;
+            } else {
+                shrinkSyncHeap = true;
+            }
+        }
+        removeFromStack(current);
+        current = nextFree;
+```
+
+**源码 · android17-qpr2-release @ 008444ab4b0b**　`base!core/java/android/os/MessageStack.java:307-311`
+
+```java
+// 导读：只有已经拥有堆下标的消息才需要从堆卸下。尚未归堆就被逻辑删除的消息没有必要再做堆删除。
+if (m.heapIndex >= 0) {
+    getHeap(m).removeMessage(m);
+    return true;
+}
+return false;
+```
+
+| 取消落点 | 哪层已经可见 | 后续责任 |
+|---|---|---|
+| push 之后、sweep 之前 | 在栈，尚无有效堆下标 | sweep 略过已移除项，清理链处理物理链接 |
+| 已入堆、交付前 | 堆中还有对应位置 | 逻辑标记阻止再次赢得交付，Looper 负责堆结构维护 |
+| 分发方先赢得标记 | 消费权已交出 | 不能把 remove 当作中断，业务仍要防迟到结果 |
+
+`next` 表示原栈顺序，`nextFree` 串起的是另一批待清理成员。只需要一位来争取逻辑归属，却需要额外索引和队列来回收结构。无锁的收益是改变谁会等谁，不是让每次删除都变成常数成本。
 
 ## 设计模式与取舍
 

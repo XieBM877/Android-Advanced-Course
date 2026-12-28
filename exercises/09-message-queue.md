@@ -14,4 +14,8 @@
 
 怎样区分帧迟到是因为排队还是遍历太慢？
 
+## 4. 空闲判定
+
+两个队列现在都没有可投递消息，一个头部为未来普通消息，一个为已到期屏障。SDK 35 的同一轮 next 对 IdleHandler 的判断相同吗？
+
 [回讲义](../lessons/09-message-queue.md) · 做完再看 [独立答案](../answers/09-message-queue.md)

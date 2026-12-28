@@ -6,6 +6,8 @@
 
 冷启动时谁先执行：Application、Provider，还是 Activity？要先区分“对象已经构造”和“onCreate 已经返回”。本课从应用进程已建立、接到绑定请求开始，不把进程创建和页面创建揉成一步。
 
+> **源码范围**：Android SDK 35 rev 1。
+
 ## 先走调用链
 
 ```text
@@ -93,6 +95,51 @@ if (!activity.mCalled) {
 ```
 
 `Instrumentation.java:1526` 再调用 `performCreate`。创建不是恢复焦点，更不是首帧显示。复用既有进程不需要重新走整套 Application 绑定；复用 Activity 实例时还可能走 onNewIntent，不是必定创建。
+
+### 构造函数、attach 和 onCreate 之间，到底装配了什么？
+
+假设深链传入 `itemId=7`。先比较同一个 Activity 对象在三个断点能依赖的状态，而不是只记先后顺序。
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!android/app/ActivityThread.java:3940-3944`
+
+```java
+// 导读：先通过 Instrumentation 创建实例。把 intent 交给工厂，并不等于业务构造函数里已完成 Activity.attach。
+activity = mInstrumentation.newActivity(
+        cl, component.getClassName(), r.intent);
+StrictMode.incrementExpectedActivityCount(activity.getClass());
+r.intent.setExtrasClassLoader(cl);
+r.intent.prepareToEnterProcess(isProtectedComponent(r.activityInfo),
+```
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!android/app/ActivityThread.java:3997-4005`
+
+```java
+// 导读：实例产生以后才把上下文、窗口令牌、Application、Intent 和旧配置记录等接到实例上，定制 Intent 也可能在这里替换。
+activityBaseContext.setOuterContext(activity);
+activity.attach(activityBaseContext, this, getInstrumentation(), r.token,
+        r.ident, app, r.intent, r.activityInfo, title, r.parent,
+        r.embeddedID, r.lastNonConfigurationInstances, config,
+        r.referrer, r.voiceInteractor, window, r.activityConfigCallback,
+        r.assistToken, r.shareableActivityToken, r.initialCallerInfoAccessToken);
+
+if (customIntent != null) {
+    activity.mIntent = customIntent;
+```
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!android/app/Instrumentation.java:1524-1528`
+
+```java
+// 导读：普通 Bundle 路径在前后处理之间调用 performCreate，这与手动调用 onCreate 不是同一回事。
+public void callActivityOnCreate(Activity activity, Bundle icicle) {
+    prePerformCreate(activity);
+    activity.performCreate(icicle);
+    postPerformCreate(activity);
+}
+```
+
+在 Kotlin `val id = intent.getIntExtra(...)` 中，属性初始化随构造发生；移动到 onCreate 才进入已装配的生命周期。写成 `by lazy` 只把风险变成“首次读取发生在哪”：若又在 init 里读它，问题仍在。Java 字段初始化器有同样时序。
+
+排障时先看栈顶是 `newActivity` 里的业务构造、`attach`，还是 `callActivityOnCreate` 内部。如果已经进了 onCreate，回到框架才抛 `SuperNotCalledException`，要查覆写路径是否提前 return，不能把这几类崩溃都归为系统启动失败。
 
 ## 设计模式与取舍
 

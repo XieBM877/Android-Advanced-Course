@@ -6,6 +6,8 @@
 
 后台请求结束后，`Handler(Looper.getMainLooper()).post { render() }` 为什么能回到 UI？不是 Runnable 自己认识主线程，而是它进了一个只有主线程正在消费的队列。把“谁发”“送到哪”“谁处理”拆成三个问题。
 
+> **源码范围**：Android SDK 35 rev 1。这里只读 Handler 的公开投递路径；09 讲旧队列，39–41 对读 Android 17。
+
 ## 先走调用链
 
 ```text
@@ -118,6 +120,42 @@ public void dispatchMessage(@NonNull Message msg) {
 ### 3. 把耗时拆成两个指标
 
 例如 uptime 100 投递，延迟 20，已有回调跑到 155，目标回调在 155–160 执行。排队到开始共 55，超过期望时刻 35，自身运行 5。优化最后 5 并不能消除前 35。`uptimeMillis` 不计深睡，比较时间要用同一时钟。列表页销毁后，延迟消息还可能通过 Runnable 捕获旧 View；取消时保留同一实例，已经在跑的动作还要检查 owner。
+
+### 为什么 postDelayed 过了截止时间没跑，removeCallbacks 也可能删不掉？
+
+SDK 35 的链条里缺一环就会把“延迟”理解错。参数 delay 是相对量，写进队列的是本机 uptime 对应的绝对时刻；这个时刻只是最早有资格被选择的时间，不是系统承诺的执行时刻。
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!android/os/Handler.java:702-707`
+
+```java
+// 导读：负数归零再加 uptime。传负数没有插队效果，也不等于调用 sendMessageAtFrontOfQueue。
+public final boolean sendMessageDelayed(@NonNull Message msg, long delayMillis) {
+    if (delayMillis < 0) {
+        delayMillis = 0;
+    }
+    return sendMessageAtTime(msg, SystemClock.uptimeMillis() + delayMillis);
+}
+```
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!android/os/MessageQueue.java:871-880`
+
+```java
+// 导读：这里展示连续匹配的队首删除。判断的是同一 Handler 和同一 Runnable 引用，带非空 token 时还需同一 token；后续节点另有摘链循环。
+while (p != null && p.target == h && p.callback == r
+       && (object == null || p.obj == object)) {
+    Message n = p.next;
+    mMessages = n;
+    if (p.isAsynchronous()) {
+        mAsyncMessageCount--;
+    }
+    p.recycleUnchecked();
+    p = n;
+}
+```
+
+教学输入：两个 `Handler` H1、H2 共用一个 Looper，队列依次为 `(H1,R,X)`、`(H2,R,X)`、`(H1,R,Y)`。`H1.removeCallbacks(R,X)` 只删第一条。若改为 `H1.removeCallbacks(R)`，它可以删掉 H1 的两条，但仍碰不到 H2 的。Java 的 `new Runnable` 和 Kotlin 两处看起来相同的 lambda 都不应被当作可靠的同一身份。推荐把要撤销的对象保存在字段中。
+
+另一个窗口是消息已从队列取走。此时即使 Handler、R 和 X 全都匹配，扫描也找不到正在执行的回调。页面重建的可靠方案是既撤销未派发动作，又在真正写 UI 时检查这一轮 owner 或请求版本，不能把删除 API 当作中断。
 
 ## 设计模式与取舍
 

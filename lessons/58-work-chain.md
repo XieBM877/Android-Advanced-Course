@@ -6,6 +6,8 @@
 
 图片上传任务前面是压缩和获取授权，两者可以并行。压缩成功了，上传为什么还不运行？WorkManager 的依赖是一个持久化汇合点，不是任一前驱完成就通知下一个。
 
+> **源码范围**：WorkManager 2.9.1。
+
 ## 先走调用链
 
 ```text
@@ -73,6 +75,51 @@ mWorkSpecDao.markWorkSpecScheduled(mWorkSpecId, SCHEDULE_NOT_REQUESTED_YET);
 ```
 
 测试清单：控制初始延迟、网络约束和 scheduler，向 Worker 注入假仓库，显式模拟 B 失败一次再成功、C 提交后丢确认和整条链取消。Java Worker 和 CoroutineWorker 都要在实际业务完成后报告结果。唯一工作策略还需明确 KEEP、替换或追加的产品语义；本地唯一名不是服务器幂等键。
+
+### 为什么给失败链继续 APPEND，新任务也可能从未执行？
+
+**源码 · work-runtime:2.9.1**　`work!androidx/work/impl/utils/EnqueueRunnable.java:232-244`
+
+```java
+// 导读：这里找的是没有后继的叶子，把它们当成新工作的前置条件；不是简单在时间序列尾部加一个任务。
+if (existingWorkPolicy == APPEND || existingWorkPolicy == APPEND_OR_REPLACE) {
+    DependencyDao dependencyDao = workDatabase.dependencyDao();
+    List<String> newPrerequisiteIds = new ArrayList<>();
+    for (WorkSpec.IdAndState idAndState : existingWorkSpecIdAndStates) {
+        if (!dependencyDao.hasDependents(idAndState.id)) {
+            hasCompletedAllPrerequisites &= (idAndState.state == SUCCEEDED);
+            if (idAndState.state == FAILED) {
+                hasFailedPrerequisites = true;
+            } else if (idAndState.state == CANCELLED) {
+                hasCancelledPrerequisites = true;
+            }
+            newPrerequisiteIds.add(idAndState.id);
+        }
+```
+
+**源码 · work-runtime:2.9.1**　`work!androidx/work/impl/utils/EnqueueRunnable.java:246-259`
+
+```java
+// 导读：APPEND_OR_REPLACE 若碰到失败或取消的前置，进入删除旧命名工作记录、清空候选依赖的路径。是否允许丢掉这段关系要由业务判断。
+if (existingWorkPolicy == APPEND_OR_REPLACE) {
+    if (hasCancelledPrerequisites || hasFailedPrerequisites) {
+        // Delete all WorkSpecs with this name
+        WorkSpecDao workSpecDao = workDatabase.workSpecDao();
+        List<WorkSpec.IdAndState> idAndStates =
+                workSpecDao.getWorkSpecIdAndStatesForName(name);
+        for (WorkSpec.IdAndState idAndState : idAndStates) {
+            workSpecDao.delete(idAndState.id);
+        }
+        // Treat this as a new chain of work.
+        newPrerequisiteIds = Collections.emptyList();
+        hasCancelledPrerequisites = false;
+        hasFailedPrerequisites = false;
+    }
+```
+
+举例：同名的导出链 `压缩 → 上传`，上传永久失败。此时用户重新触发导出：APPEND 把失败的上传当作前驱，后继可以直接继承失败；APPEND_OR_REPLACE 在上述条件下允许从新链开始。若旧链还正常等待，这个策略仍可能选择追加，不能把名字中的 REPLACE 理解为无条件替换。
+
+如果旧失败原因是用户撤销授权，换策略也不能用新账号凭据继续执行旧操作。关键业务记录与错误原因应留在业务库，不能仅靠可被删除的调度记录作为审计依据。测试至少覆盖旧链进行中、已经失败和已经取消三种起点。
 
 ## 设计模式与取舍
 

@@ -6,6 +6,8 @@
 
 综合故障：搜索 A 很慢，用户改搜 B，旋转一次，B 先返回、A 最后到。UI 偶尔显示 A，数据库还把 B 覆盖了。**取消减少浪费，提交条件保护正确性，二者不能互相代替。** 这是一份跨库设计演练，不是声称这些独立版本已经打成一个 APK。
 
+> **源码范围**：kotlinx.coroutines 1.10.2、OkHttp 4.10.0、Room 2.7.2。跨库设计演练；不是来自同一个 APK 的完整栈。
+
 ## 先走调用链
 
 ```text
@@ -132,6 +134,33 @@ db.withTransaction {
 ### 3. 旋转究竟应该重启哪一层？
 
 让 Activity 或导航 entry 决定 VM 身份；页面在 STARTED 收集，旋转只替换渲染订阅。不要同时在 VM.init、Fragment.onStart、LaunchedEffect(Unit) 都发首次请求。要离页停止网络就明确选更短的 owner；要求进程回收后补做的写操作再考虑 WorkManager。先说明产品语义，才谈正确生命周期。
+
+### cancel 发生在两个 return 之间，谁还欠一次 close？
+
+**源码 · okhttp:4.10.0**　`ok!okhttp3/internal/connection/RealCall.kt:199-206`
+
+```kotlin
+// 导读：这是本课所用 OkHttp 4.10.0 的链返回检查。若此刻已经取消，库关掉刚取得的响应并改走异常出口。
+var calledNoMoreExchanges = false
+try {
+  val response = chain.proceed(originalRequest)
+  if (isCanceled()) {
+    response.closeQuietly()
+    throw IOException("Canceled")
+  }
+  return response
+```
+
+若把取消时刻向后挪到检查完成之后，就不能再依赖这几行替业务释放资源。顺着前面的 `fetch` 逐段推：
+
+| 取消窗口 | 负责处理的边界 | 仍不能假定什么 |
+|---|---|---|
+| 下游还在等待 | 取消处理器通知 Call，传输尝试中断 | 远端可能已经受理 |
+| 链刚返回，库已观察到取消 | 本段关响应再抛 IOException | 不代表所有取消都一定走到这几行 |
+| 已进入回调读取 body | 回调里的 use 无论成功还是读失败都负责关闭 | 检查一次 isActive 无法替代 finally |
+| 已读成字符串，调用者尚未恢复 | 交付的是值而不是资源；调用者可能因取消收不到 | 已经开始的数据库写入不会自动回滚 |
+
+第 64 课继续把这条线延伸到外部写入。回调投递、资源所有权、提交授权分别有自己的最后一道检查，少一层就能构造不同的失败用例。
 
 ## 设计模式与取舍
 

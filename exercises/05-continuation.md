@@ -14,4 +14,8 @@
 
 下载回调持续报进度，应怎样暴露？
 
+## 4. 二次挂起
+
+回调成功后，read 还要执行另一次真正挂起的读操作，此刻 load 应收到第一次结果吗？
+
 [回讲义](../lessons/05-continuation.md) · 做完再看 [独立答案](../answers/05-continuation.md)

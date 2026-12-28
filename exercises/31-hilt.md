@@ -14,4 +14,8 @@
 
 Hilt VM 错走默认构造器并报错，如何定位？
 
+## 4. 辅助注入
+
+同 owner、同 key、类型兼容的 VM 已存在，只更换 assisted 创建回调的参数，是否会更新 VM？
+
 [回讲义](../lessons/31-hilt.md) · 做完再看 [独立答案](../answers/31-hilt.md)

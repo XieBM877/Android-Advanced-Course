@@ -4,12 +4,14 @@
 
 这里锁的是**精读样本**，不是“最新版本”或可直接复制的 Gradle 依赖组合。Android 的 `java.*` 取自 SDK 中附带的 libcore，JVM 实验验证可观察行为，不证明桌面 JDK 内部逐行相同。应用进程代码不能代替完整的 AOSP system_server 或 native 实现；SDK 中缺少的生成代码不会伪装成原文。导航和 Fragment、不同 AndroidX 库、Kotlin 编译器和运行库各有独立发布节奏。
 
+**第 01 课的三份 HashMap.java**：`a` 是 Android SDK 35 rev 1 主线；`jdk7` 和 `jdk8` 是 OpenJDK 官方仓库 `jdk7u80-b15` 与 `jdk8u402-b06` 对应提交。它们共用类名但文件、行号和辅助方法不同。`labs/HashMapLab.java` 使用本机 JDK 观察现代实现，最后的 7u 成环实验是可控指针模型，并非在老 JVM 上运行并发压力测试。
+
 ## 核对一个片段
 
 例如 `a!android/os/Handler.java:98-109` 表示下表 `a` 的源码根目录、相对路径、从 1 开始且包含两端的行号。若是 `ok!` 等标识，路径是对应 ZIP/JAR 内部路径。每块 `// 导读：` 是本仓库增加的中文注释；其下是连续原文，只统一公共缩进和末尾空白。原作者英文注释保留。没有“源码 · 版本”标签的代码为教学示例、示意或调用链，不是官方逐行原文。调用链省略了无关中间层，`→` 表示推进，`⇢` 特别提醒调度、跨进程或等待边界，不等于完整 stack trace。
 
 ```bash
-python3 tools/study.py check          # 不需要 SDK；检查相对链接、课号、配套题与答案、摘录结构
+python3 tools/study.py check          # 不需要 SDK；核对相对链接、题目与解析标题、摘录结构、版本和来源索引
 python3 tools/study.py show 08 -C 6   # 查看第 08 课原文件上下各 6 行，> 是讲义选中的行
 python3 tools/study.py verify         # 先查结构，再逐段对照原文件和归档 SHA-256
 ```
@@ -22,7 +24,7 @@ SDK 按 `ANDROID_HOME`、`ANDROID_SDK_ROOT`、系统默认目录的顺序查找 
 
 2026-12-28 核对公开平台分支，采用 `android17-qpr2-release`，Android Common Kernel 独立选 `android17-6.18`。每个仓库取固定 commit，不使用滚动链接冒充可复现版本。第 40 课的 `Android.bp`、`cp1a` 构建选择示例、`PlatformCompat`、`ActivityThread` 和 `CombinedDeliMessageQueue` 展示不同层的决策。**不能只根据系统大版本断言任意设备实际选中哪个实现**。不同 release 配置可能继承和覆盖；内核也不是由应用 targetSdk 决定。第 09 课的 API 35 对照组不与新实现混用行号。
 
-[源码文件锁](tools/upstream.json) 记录 AOSP 各仓库全长 commit 和每个文件的 SHA-256。`base` 与 `z` 只是同一 frameworks/base commit 在本地的两个文件组，`linux` 指 Android Common Kernel，并非当前 macOS 系统内核。若从 Git 重新拉取，在仓库根目录执行：
+[源码文件锁](tools/upstream.json) 记录 AOSP 和 OpenJDK 各仓库全长 commit 和每个文件的 SHA-256。`base` 与 `z` 只是同一 frameworks/base commit 在本地的两个文件组，`linux` 指 Android Common Kernel，并非当前 macOS 系统内核。若从 Git 重新拉取，在仓库根目录执行：
 
 ```bash
 python3 tools/restore_sources.py                # 默认只列出缺失的源码，绝不自动下载
@@ -30,13 +32,15 @@ python3 tools/restore_sources.py --download     # 自选：用 curl 下载、校
 python3 tools/study.py verify
 ```
 
-以上不安装 SDK、JDK、Gradle 或编译器；实验的二进制依赖另见 [labs/README.md](labs/README.md)。源码归档放在 `.sources/`，AOSP 单文件放在 `.sources/upstream/标识/仓库内路径`。若手动下载，Gitiles 的 `?format=TEXT` 结果要先做 Base64 解码，再对原文件核验摘要。下面版本表的仓库链接指向 commit，署名表的单文件链接直达源文件。
+以上不安装 SDK、JDK、Gradle 或编译器；实验的二进制依赖另见 [labs/README.md](labs/README.md)。源码归档放在 `.sources/`，AOSP 和 OpenJDK 单文件放在 `.sources/upstream/标识/仓库内路径`。若手动下载，Gitiles 的 `?format=TEXT` 结果要先做 Base64 解码；OpenJDK 的 GitHub Raw 是原始文件，不做解码。两者均核验摘要。下面版本表的仓库链接指向 commit，署名表的单文件链接直达源文件。
 
 ## 从哪一份源码读
 
 | 标识 | 读取版本 | 课号 | 原始来源 |
 |---|---|---|---|
 | `a` | `Android SDK Sources · API 35 rev 1` | 01、02、03、08、09、10、11、12、13、14、33、34、35、40、59、64 | 本地 SDK Manager → Sources for Android 35 |
+| `jdk7` | `OpenJDK 7u80-b15 @ 9fb52579b13d` | 01 | [openjdk/jdk7u](https://github.com/openjdk/jdk7u/commit/9fb52579b13d1026507dffaca1a8657fc79d18d9) |
+| `jdk8` | `OpenJDK 8u402-b06 @ d4b472ff9378` | 01 | [openjdk/jdk8u](https://github.com/openjdk/jdk8u/commit/d4b472ff937883b62f26a39c9ddf72f07f9dfff8) |
 | `kt` | `org.jetbrains.kotlin:kotlin-stdlib:2.1.10` | 04、05、36 | [sources.jar](https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.1.10/kotlin-stdlib-2.1.10-sources.jar) |
 | `co` | `org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.10.2` | 06、07、32、37、38 | [sources.jar](https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.10.2/kotlinx-coroutines-core-jvm-1.10.2-sources.jar) |
 | `ok` | `com.squareup.okhttp3:okhttp:4.10.0` | 15、16、17、18、32、49、50 | [sources.jar](https://repo.maven.apache.org/maven2/com/squareup/okhttp3/okhttp/4.10.0/okhttp-4.10.0-sources.jar) |
@@ -57,7 +61,7 @@ python3 tools/study.py verify
 | `hilt` | `com.google.dagger:hilt-android:2.56.2` | 31 | [sources.jar](https://repo.maven.apache.org/maven2/com/google/dagger/hilt-android/2.56.2/hilt-android-2.56.2-sources.jar) |
 | `rt` | `com.squareup.retrofit2:retrofit:3.0.0` | 36、46、47、48 | [sources.jar](https://repo.maven.apache.org/maven2/com/squareup/retrofit2/retrofit/3.0.0/retrofit-3.0.0-sources.jar) |
 | `coandroid` | `org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2` | 38 | [sources.jar](https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-android/1.10.2/kotlinx-coroutines-android-1.10.2-sources.jar) |
-| `base` | `android17-qpr2-release @ 008444ab4b0b` | 39、40、41、42、43 | [platform/frameworks/base](https://android.googlesource.com/platform/frameworks/base/+/008444ab4b0b846a884dcbe6de97d8d5cd4e7451/) |
+| `base` | `android17-qpr2-release @ 008444ab4b0b` | 39、40、41、42、43、45 | [platform/frameworks/base](https://android.googlesource.com/platform/frameworks/base/+/008444ab4b0b846a884dcbe6de97d8d5cd4e7451/) |
 | `utils` | `android17-qpr2-release @ f27a8b52f9bf` | 39 | [platform/system/core](https://android.googlesource.com/platform/system/core/+/f27a8b52f9bf2b6c185c244ea0d7373df6ecfd8a/) |
 | `bionic` | `android17-qpr2-release @ 1e1721d77f01` | 39 | [platform/bionic](https://android.googlesource.com/platform/bionic/+/1e1721d77f0129d8c097bc7a745c65cece499ae1/) |
 | `linux` | `android17-6.18 @ ec1328629824` | 39、44 | [kernel/common](https://android.googlesource.com/kernel/common/+/ec13286298246e7ad746b1265f91a7470855e948/) |
@@ -101,6 +105,8 @@ Retrofit、Okio 等摘录亦保留上游归属；bionic 文件另见 [BSD 声明
 | 位置 | 课号 | 原文件署名或来源 |
 |---|---|---|
 | `a!java/util/HashMap.java` | 01 | Copyright (c) 1997, 2023, Oracle and/or its affiliates. All rights reserved. |
+| [`jdk7!jdk/src/share/classes/java/util/HashMap.java`](https://github.com/openjdk/jdk7u/blob/9fb52579b13d1026507dffaca1a8657fc79d18d9/jdk/src/share/classes/java/util/HashMap.java) | 01 | Copyright (c) 1997, 2010, Oracle and/or its affiliates. All rights reserved. GPLv2 with Classpath Exception |
+| [`jdk8!jdk/src/share/classes/java/util/HashMap.java`](https://github.com/openjdk/jdk8u/blob/d4b472ff937883b62f26a39c9ddf72f07f9dfff8/jdk/src/share/classes/java/util/HashMap.java) | 01 | Copyright (c) 1997, 2021, Oracle and/or its affiliates. All rights reserved. GPLv2 with Classpath Exception |
 | `a!java/lang/ThreadLocal.java` | 02 | Copyright (c) 1997, 2013, Oracle and/or its affiliates. All rights reserved. |
 | `a!android/os/Looper.java` | 02、08 | Copyright (C) 2006 The Android Open Source Project |
 | `a!java/util/concurrent/ThreadPoolExecutor.java` | 03 | OpenJDK / JSR-166，见原文件头 |
@@ -116,7 +122,7 @@ Retrofit、Okio 等摘录亦保留上游归属；bionic 文件另见 [BSD 声明
 | `co!commonMain/flow/StateFlow.kt` | 07 | JetBrains / kotlinx.coroutines |
 | `a!android/os/Handler.java` | 08、10 | Copyright (C) 2006 The Android Open Source Project |
 | `a!android/view/ViewRootImpl.java` | 09、12 | Copyright (C) 2006 The Android Open Source Project |
-| `a!android/os/MessageQueue.java` | 09、40 | Copyright (C) 2006 The Android Open Source Project |
+| `a!android/os/MessageQueue.java` | 08、09、40 | Copyright (C) 2006 The Android Open Source Project |
 | `a!android/view/Choreographer.java` | 09 | Copyright (C) 2011 The Android Open Source Project |
 | `a!android/os/Binder.java` | 10 | Copyright (C) 2006 The Android Open Source Project |
 | `a!android/os/BinderProxy.java` | 10 | Copyright (C) 2006 The Android Open Source Project |
@@ -152,7 +158,7 @@ Retrofit、Okio 等摘录亦保留上游归属；bionic 文件另见 [BSD 声明
 | `ds!commonMain/androidx/datastore/core/DataStoreImpl.kt` | 26 | Copyright 2023 The Android Open Source Project |
 | `pg!commonMain/androidx/paging/PageFetcher.kt` | 27 | Copyright 2019 The Android Open Source Project |
 | `pg!commonMain/androidx/paging/PageFetcherSnapshot.kt` | 27 | Copyright 2019 The Android Open Source Project |
-| `work!androidx/work/impl/utils/EnqueueRunnable.java` | 28、58 | Copyright 2018 The Android Open Source Project |
+| `work!androidx/work/impl/utils/EnqueueRunnable.java` | 28、58、64 | Copyright 2018 The Android Open Source Project |
 | `work!androidx/work/impl/WorkerWrapper.java` | 28、58、64 | Copyright 2017 The Android Open Source Project |
 | `cmp!commonMain/androidx/compose/runtime/SnapshotState.kt` | 29、30 | Copyright 2019 The Android Open Source Project |
 | `cmp!commonMain/androidx/compose/runtime/Composition.kt` | 29 | Copyright 2019 The Android Open Source Project |
@@ -183,7 +189,7 @@ Retrofit、Okio 等摘录亦保留上游归属；bionic 文件另见 [BSD 声明
 | [`base!core/java/android/os/MessageHeap.java`](https://android.googlesource.com/platform/frameworks/base/+/008444ab4b0b846a884dcbe6de97d8d5cd4e7451/core/java/android/os/MessageHeap.java) | 40 | Copyright (C) 2025 The Android Open Source Project |
 | [`base!core/java/android/os/Message.java`](https://android.googlesource.com/platform/frameworks/base/+/008444ab4b0b846a884dcbe6de97d8d5cd4e7451/core/java/android/os/Message.java) | 40 | Copyright (C) 2006 The Android Open Source Project |
 | [`base!core/java/android/os/WaitState.java`](https://android.googlesource.com/platform/frameworks/base/+/008444ab4b0b846a884dcbe6de97d8d5cd4e7451/core/java/android/os/WaitState.java) | 41 | Copyright (C) 2025 The Android Open Source Project |
-| [`base!services/core/java/com/android/server/am/AnrHelper.java`](https://android.googlesource.com/platform/frameworks/base/+/008444ab4b0b846a884dcbe6de97d8d5cd4e7451/services/core/java/com/android/server/am/AnrHelper.java) | 41 | Copyright (C) 2020 The Android Open Source Project |
+| [`base!services/core/java/com/android/server/am/AnrHelper.java`](https://android.googlesource.com/platform/frameworks/base/+/008444ab4b0b846a884dcbe6de97d8d5cd4e7451/services/core/java/com/android/server/am/AnrHelper.java) | 41、45 | Copyright (C) 2020 The Android Open Source Project |
 | [`base!services/core/java/com/android/server/am/ProcessList.java`](https://android.googlesource.com/platform/frameworks/base/+/008444ab4b0b846a884dcbe6de97d8d5cd4e7451/services/core/java/com/android/server/am/ProcessList.java) | 42 | Copyright (C) 2011 The Android Open Source Project |
 | [`z!core/java/com/android/internal/os/ZygoteConnection.java`](https://android.googlesource.com/platform/frameworks/base/+/008444ab4b0b846a884dcbe6de97d8d5cd4e7451/core/java/com/android/internal/os/ZygoteConnection.java) | 42 | Copyright (C) 2007 The Android Open Source Project |
 | [`z!services/core/java/com/android/server/am/ActivityManagerService.java`](https://android.googlesource.com/platform/frameworks/base/+/008444ab4b0b846a884dcbe6de97d8d5cd4e7451/services/core/java/com/android/server/am/ActivityManagerService.java) | 42 | Copyright (C) 2006-2008 The Android Open Source Project |
@@ -195,7 +201,7 @@ Retrofit、Okio 等摘录亦保留上游归属；bionic 文件另见 [BSD 声明
 | [`native!services/surfaceflinger/SurfaceFlinger.cpp`](https://android.googlesource.com/platform/frameworks/native/+/593e3052380a5890d9c5fcefcda1e7275f6a2c01/services/surfaceflinger/SurfaceFlinger.cpp) | 45 | Copyright (C) 2007 The Android Open Source Project |
 | `rt!retrofit2/Retrofit.java` | 46、47 | Copyright (C) 2012 Square, Inc. |
 | `rt!retrofit2/ServiceMethod.java` | 46 | Copyright (C) 2015 Square, Inc. |
-| `rt!retrofit2/RequestFactory.java` | 47 | Copyright (C) 2015 Square, Inc. |
+| `rt!retrofit2/RequestFactory.java` | 47、48 | Copyright (C) 2015 Square, Inc. |
 | `rt!retrofit2/ParameterHandler.java` | 47 | Copyright (C) 2015 Square, Inc. |
 | `rt!retrofit2/OkHttpCall.java` | 47 | Copyright (C) 2015 Square, Inc. |
 | `rt!retrofit2/DefaultCallAdapterFactory.java` | 48 | Copyright (C) 2015 Square, Inc. |
@@ -232,3 +238,10 @@ Retrofit、Okio 等摘录亦保留上游归属；bionic 文件另见 [BSD 声明
 | `wr!androidx/wear/ambient/AmbientLifecycleObserverImpl.kt` | 62 | Copyright 2022 The Android Open Source Project |
 | `car!androidx/car/app/Screen.java` | 63 | Copyright 2020 The Android Open Source Project |
 | `tv!androidx/tv/material3/Surface.kt` | 63 | Copyright 2023 The Android Open Source Project |
+| `a!android/app/Instrumentation.java` | 11 | Copyright (C) 2006 The Android Open Source Project |
+| `a!android/os/Messenger.java` | 10 | Copyright (C) 2006 The Android Open Source Project |
+| `cmp!commonMain/androidx/compose/runtime/Recomposer.kt` | 29 | Copyright 2020 The Android Open Source Project |
+| `room!commonMain/androidx/room/util/MigrationUtil.kt` | 56 | Copyright 2023 The Android Open Source Project |
+| `rt!retrofit2/Utils.java` | 36 | Copyright (C) 2008 Google Inc. |
+| `vm!commonMain/androidx/lifecycle/ViewModelStore.kt` | 20 | Copyright (C) 2017 The Android Open Source Project |
+| `work!androidx/work/impl/model/WorkSpec.kt` | 28 | Copyright (C) 2017 The Android Open Source Project |

@@ -14,4 +14,8 @@ Looper 读 C 后扫完，写者先将 C 改成 C+1 但没写 eventfd，为什么
 
 抓到 ANR 时栈在 poll，用户说之前主线程冻住，二者矛盾吗？
 
+## 4. 候选集合变化
+
+没有新增 Message，为什么从“有屏障的等待状态”移除屏障仍可能执行 nativeWake？
+
 [回讲义](../lessons/41-wake-race.md) · 做完再看 [独立答案](../answers/41-wake-race.md)

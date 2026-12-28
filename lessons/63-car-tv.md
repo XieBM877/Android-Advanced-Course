@@ -6,6 +6,8 @@
 
 手机列表靠触摸位置，TV 靠焦点与确认键，车载宿主还可能只接受语义模板。强行复用同一个 View 树，会把设备交互约束错误地混进业务模型。
 
+> **源码范围**：Car App 1.4.0、TV Material 1.0.0。车载模板和 TV 焦点是两条独立路径。
+
 ## 先走调用链
 
 ```text
@@ -85,6 +87,48 @@ NativeKeyEvent.ACTION_UP -> {
 ```
 
 做一个收藏入口，公共层只需要 `select(id)` 和 `toggleFavorite(id)` 等明确动作。TV 的高亮焦点应该随真实条目 ID 恢复，不能靠行号；Car 端收到可用刷新机会再产生合适模板。两条源码路径来自不同 artifact，是平台适配对照，不是一条跨设备调用栈。Java 模板和 Kotlin Compose 可以共用不可变业务状态。
+
+### 按住遥控器为什么可能看到多次 DOWN，却只提交一次动作？
+
+**源码 · tv-material:1.0.0**　`tv!androidx/tv/material3/Surface.kt:535-551`
+
+```kotlin
+// 导读：本课的 tv-material 1.0.0 实现在按键属于接受集合时分辨 repeatCount。0 产生按压反馈，1 还必须有 onLongClick 才会标记长按并执行它。
+when (keyEvent.nativeKeyEvent.action) {
+    NativeKeyEvent.ACTION_DOWN -> {
+        when (keyEvent.nativeKeyEvent.repeatCount) {
+            0 ->
+                coroutineScope.launch {
+                    interactionSource.emit(pressInteraction)
+                }
+            1 ->
+                onLongClick?.let {
+                    isLongClick = true
+                    coroutineScope.launch {
+                        interactionSource.emit(
+                            PressInteraction.Release(pressInteraction)
+                        )
+                    }
+                    it.invoke()
+                }
+```
+
+固定输入为同一个可接受的键，焦点未移走，按次序收到 DOWN(0)、DOWN(1)、DOWN(2)、UP。设置长按回调时，第一次重复进入长按分支，后面的重复不再按这个分支调用，UP 清标记而不再触发普通点击。若未提供长按回调，第一次重复也不会把 isLongClick 置为 true，UP 仍可能执行普通点击。这里不是按固定毫秒数推断所有电视设备的行为。
+
+**源码 · app:1.4.0**　`car!androidx/car/app/Screen.java:365-371`
+
+```java
+// 导读：换到车载模板，符合条件时复用上一个模板 ID，随后清掉一次性复用标记。模板对象、模板 ID 与业务操作 ID 并不是同一身份。
+                    template, getLastTemplateInfo(mTemplateWrapper).getTemplateId());
+} else {
+    wrapper = TemplateWrapper.wrap(template);
+}
+mUseLastTemplateId = false;
+
+mTemplateWrapper = wrapper;
+```
+
+因此两端去重的信号也不同：TV 先把一组按键解释成一个动作，车载端按主机模板契约更新展示，真正对外写入仍用业务操作 ID。不能拿按键重复计数或模板 ID 当全局幂等键。
 
 ## 设计模式与取舍
 

@@ -6,6 +6,8 @@
 
 `LaunchedEffect(Unit)` 为什么返回页面又请求了一次？它的“一次”是**同一组合身份留在组合中的这一段时间**，不是整个进程一次，也不是整个 ViewModel 一次。
 
+> **源码范围**：Compose Runtime 1.7.5。
+
 ## 先走调用链
 
 ```text
@@ -92,10 +94,14 @@ LaunchedEffect(itemId) {
 }
 ```
 
-**源码 · runtime-android:1.7.5**　`cmp!commonMain/androidx/compose/runtime/Effects.kt:82-89`
+不要为了少重启把请求参数全藏到 rememberUpdatedState。若数据源已切换，就应该重建订阅。列表中位置会漂移时先提供稳定 item key，再判断 effect key。
+
+### 注册到底发生在 remember 计算里，还是提交之后？
+
+**源码 · runtime-android:1.7.5**　`cmp!commonMain/androidx/compose/runtime/Effects.kt:82-93`
 
 ```kotlin
-// 导读：Java listener 注册/注销适合 DisposableEffect，保存真正的注销动作和同一监听器对象。
+// 导读：DisposableEffect 的清理句柄由 onRemembered 产生。若还没有被记住就被放弃，onAbandoned 没有同一份已安装监听要释放。
 override fun onRemembered() {
     onDispose = InternalDisposableEffectScope.effect()
 }
@@ -104,9 +110,25 @@ override fun onForgotten() {
     onDispose?.dispose()
     onDispose = null
 }
+
+override fun onAbandoned() {
+    // Nothing to do as [onRemembered] was not called.
+}
 ```
 
-不要为了少重启把请求参数全藏到 rememberUpdatedState。若数据源已切换，就应该重建订阅。列表中位置会漂移时先提供稳定 item key，再判断 effect key。
+假设要监听播放器 P，调用方可能只换回调，也可能真换播放器。正确边界是资源身份决定重订阅，回调值在事件发生时读取。
+
+```kotlin
+// 教学示意：addListener/removeListener 必须使用同一个 listener 对象。
+val currentOnStatus by rememberUpdatedState(onStatus)
+DisposableEffect(player) {
+    val listener = StatusListener { status -> currentOnStatus(status) }
+    player.addListener(listener)
+    onDispose { player.removeListener(listener) }
+}
+```
+
+同一个 player 只换回调，不应拆订阅；P1 切成 P2，应从 P1 注销后由新实例监听 P2。若改成固定 Unit，组合位置保留时就会继续听旧播放器。如果把 addListener 移到 composable 函数体里，某次计算被放弃时未必有配对的 dispose，这就是不能把组合计算当成已经提交的原因。
 
 ## 设计模式与取舍
 

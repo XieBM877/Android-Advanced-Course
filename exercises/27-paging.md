@@ -14,4 +14,8 @@
 
 服务端每页 20 条，首刷需要 60 条并请求了三页，如何避免重复？
 
+## 4. 方向选择
+
+只有 APPEND 是 Error，REFRESH 已成功且未失效。一次 retry 是否应强制重放三种 load？
+
 [回讲义](../lessons/27-paging.md) · 做完再看 [独立答案](../answers/27-paging.md)

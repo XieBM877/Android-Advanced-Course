@@ -6,6 +6,8 @@
 
 QA 升级后 Room 打开成功，用户却发现收藏全部消失。数据库有两套验收：结构是否符合新 schema，以及历史数据的业务含义是否保持。前者通过绝不推出后者。
 
+> **源码范围**：Room 2.7.2、Room Testing 2.7.2。
+
 ## 先走调用链
 
 ```text
@@ -87,6 +89,63 @@ open fun runMigrationsAndValidate(
 ```
 
 验证矩阵至少包含 1→2、2→3、1→3 和空库直建；若另外提供 1→3 直达边，记录实际执行路径。保留历史 schema 及有空值、重复业务 ID、非 ASCII 数据的样本。测试后按用户核对主键集合、列语义、索引约束和待同步记录；只数总行数看不见错配。Kotlin 与 Java Migration 的差别不是事务可靠性保证。
+
+### 从 1 升 4，有路可走却找不到：为什么增加一条 Migration 反而失败？
+
+**源码 · room-runtime-android:2.7.2**　`room!commonMain/androidx/room/util/MigrationUtil.kt:94-110`
+
+```kotlin
+// 导读：升级按目标版本降序枚举，降级按相反方向。只有朝目标前进且不越界的候选才会入选。
+var migrationStart = start
+while (if (upgrade) migrationStart < end else migrationStart > end) {
+    // Use ordered keys and start searching from one end of them.
+    val (targetNodes, keySet) =
+        if (upgrade) {
+            getSortedDescendingNodes(migrationStart)
+        } else {
+            getSortedNodes(migrationStart)
+        } ?: return null
+    var found = false
+    for (targetVersion in keySet) {
+        val shouldAddToPath =
+            if (upgrade) {
+                targetVersion in (migrationStart + 1)..end
+            } else {
+                targetVersion in end until migrationStart
+            }
+```
+
+**源码 · room-runtime-android:2.7.2**　`room!commonMain/androidx/room/util/MigrationUtil.kt:111-124`
+
+```kotlin
+// 导读：命中后立刻推进 migrationStart 并 break；后面无合适候选返回 null。这里没有保存一条可回去重试的分支栈。
+        if (shouldAddToPath) {
+            // We are iterating over the key set of targetNodes, so we can assume it
+            // won't return a null value.
+            result.add(targetNodes[targetVersion]!!)
+            migrationStart = targetVersion
+            found = true
+            break
+        }
+    }
+    if (!found) {
+        return null
+    }
+}
+return result
+```
+
+先只注册 `1→2、2→4`，可到达 4。再增加 `1→3` 但没有 `3→4`。从 1 到 4 时先枚举较大的 3，走到 3 后没有出口，返回 null；即使图上仍有 `1→2→4`，这个实现也不保证回溯。**图论上存在路径**与**目标版本的选择算法能走完**不是一回事。
+
+```mermaid
+flowchart LR
+    V1[版本 1] -->|先选较大的目标| V3[版本 3]
+    V3 --> X[无后继，选择失败]
+    V1 -.->|存在但不回溯| V2[版本 2]
+    V2 --> V4[版本 4]
+```
+
+修复可以补全 3→4 的正确转换，或重新组织直达边。还应断言每个历史版本真正执行过哪些迁移，且用旧库数据核验结果。直接启用 destructive fallback 可能只是把路径缺口变成静默数据丢失。
 
 ## 设计模式与取舍
 

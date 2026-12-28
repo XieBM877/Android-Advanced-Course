@@ -6,6 +6,8 @@
 
 同步 AIDL 调用在等 reply 时，为什么同一个线程仍可能回到业务代码？Binder 是双向命令协议，等待者不一定只是躺着睡。先限定远端、内核 Binder transport，不包括进程内直调和其他 RPC 传输。
 
+> **源码范围**：Android 17 QPR2 · frameworks/native、Android Common Kernel 6.18。只看内核 Binder 传输路径。
+
 ## 先走调用链
 
 ```text
@@ -99,6 +101,52 @@ default:
 ```
 
 A 持锁把订单标成半完成，再同步问 B；B 同步回调 A，可能重入同线程看见半状态，也可能另一线程要同一锁而互等。Java 可重入锁最多解决某些同线程再次加锁，不能修复不变量。改成锁内生成不可变请求和版本、锁外 IPC、回锁校验版本提交。Kotlin `suspend` 包装也不会自动解除锁。
+
+### BR_TRANSACTION_COMPLETE 和 BR_REPLY 是同一张回执吗？
+
+**源码 · android17-qpr2-release @ 593e3052380a**　`native!libs/binder/IPCThreadState.cpp:1144-1146`
+
+```cpp
+// 导读：没有等待 reply 或 acquire 结果时，事务完成通知可结束该等待；同步请求需要的返回数据还没有因此出现。
+case BR_TRANSACTION_COMPLETE:
+    if (!reply && !acquireResult) goto finish;
+    break;
+```
+
+**源码 · android17-qpr2-release @ 593e3052380a**　`native!libs/binder/IPCThreadState.cpp:1152-1158`
+
+```cpp
+// 导读：对端死亡和事务失败有不同错误码。它们不是业务接口正常返回了一个空对象。
+case BR_DEAD_REPLY:
+    err = DEAD_OBJECT;
+    goto finish;
+
+case BR_FAILED_REPLY:
+    err = FAILED_TRANSACTION;
+    goto finish;
+```
+
+**源码 · android17-qpr2-release @ 593e3052380a**　`native!libs/binder/IPCThreadState.cpp:1173-1184`
+
+```cpp
+// 导读：BR_REPLY 单独读取驱动传来的事务描述并交给 reply Parcel。服务的业务返回值还要再由上层协议解释。
+case BR_REPLY:
+    LOG_ALWAYS_FATAL_IF(reply == NULL, "Unexpected BR_REPLY");
+    binder_transaction_data tr;
+    err = mIn.read(&tr, sizeof(tr));
+    ALOG_ASSERT(err == NO_ERROR, "Not enough command data for brREPLY");
+    if (err != NO_ERROR) goto finish;
+    if ((tr.flags & TF_STATUS_CODE) == 0) {
+        reply->ipcSetDataReference(reinterpret_cast<const uint8_t*>(tr.data.ptr.buffer),
+                                   tr.data_size,
+                                   reinterpret_cast<const binder_size_t*>(
+                                           tr.data.ptr.offsets),
+                                   tr.offsets_size / sizeof(binder_size_t), freeBuffer);
+```
+
+拿一条正常同步请求画时间线：写命令 → 可能看见 TRANSACTION_COMPLETE → 继续处理命令 → 收到 REPLY 才能消费返回值。改为远端 oneway 时，`waitForResponse(nullptr, nullptr)` 仍可能出现，但它不是在等对端业务执行完。因此看到 `waitForResponse` 这个函数名，不能倒推出所有帧都是同步 AIDL。
+
+一个服务执行写操作后、确认返回前进程消失，调用端不能只凭 DEAD_OBJECT 推断“从没发生过”。对副作用请求，把稳定操作 ID、查单与幂等留在业务协议中。这里讨论的是真正走驱动的远端路径，进程内接口直接调用不经过这些命令。
 
 ## 设计模式与取舍
 

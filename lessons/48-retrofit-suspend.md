@@ -6,6 +6,8 @@
 
 把 Java `Call<User>` 改成 Kotlin `suspend fun user(): User`，原来 onResponse 收到的 404 为什么进了 catch？HTTP 没变，变的是谁解释 Response、如何恢复调用者。
 
+> **源码范围**：Retrofit 3.0.0。
+
 ## 先走调用链
 
 ```text
@@ -20,12 +22,15 @@ sequenceDiagram
     participant B as Retrofit
     participant C as Continuation
     participant D as OkHttp
-    participant E as 转换器
+    participant E as Retrofit OkHttpCall
     A->>B: 调用 suspend 方法
     B->>C: 注册取消处理器
-    B->>D: enqueue
-    D->>E: 解析成功正文或错误分类
-    E-->>C: 返回 Response 或值或异常
+    B->>E: enqueue 注册适配回调
+    E->>D: 委托底层 Call
+    D-->>E: 收到原始 HTTP 响应
+    E->>E: parseResponse 按状态决定是否转换正文
+    E-->>B: 通知类型化 Response 或失败
+    B-->>C: 按签名恢复值或异常
     C-->>A: 按原上下文恢复
 ```
 
@@ -136,6 +141,50 @@ try {
 ```
 
 **线程推演**：主线程调用 suspend 并非每一步都在 IO。反射解析、部分实参构造可先在调用线程发生；普通异步传输与响应解析通常在 OkHttp 执行链，恢复之后按原协程上下文继续。若取消在解析时发生，同步 CPU 解析不会因为取消标记瞬时停止。`catch(Throwable)` 包住所有失败再显示 Toast 还会吞掉页面取消，应优先保留 CancellationException，区分 HttpException、IOException 和协议错误。
+
+### 普通 Callback 的线程切换发生在解析之前还是之后？
+
+**源码 · retrofit:3.0.0**　`rt!retrofit2/DefaultCallAdapterFactory.java:78-91`
+
+```java
+// 导读：走 ExecutorCallbackCall 时，收到的已经是类型化 Response。这里才把用户通知交给 executor，并在真正执行前复查取消。
+delegate.enqueue(
+    new Callback<T>() {
+      @Override
+      public void onResponse(Call<T> call, final Response<T> response) {
+        callbackExecutor.execute(
+            () -> {
+              if (delegate.isCanceled()) {
+                // Emulate OkHttp's behavior of throwing/delivering an IOException on
+                // cancellation.
+                callback.onFailure(ExecutorCallbackCall.this, new IOException("Canceled"));
+              } else {
+                callback.onResponse(ExecutorCallbackCall.this, response);
+              }
+            });
+```
+
+**源码 · retrofit:3.0.0**　`rt!retrofit2/RequestFactory.java:350-361`
+
+```java
+// 导读：末尾、无普通 Retrofit 参数处理器且类型为 Continuation 才会被当作挂起协议。业务形参漏写注解并不会自动变成 continuation。
+if (result == null) {
+  if (allowContinuation) {
+    try {
+      if (Utils.getRawType(parameterType) == Continuation.class) {
+        isKotlinSuspendFunction = true;
+        return null;
+      }
+    } catch (NoClassDefFoundError ignored) {
+      // Ignored
+    }
+  }
+  throw parameterError(method, p, "No Retrofit annotation found.");
+```
+
+带指定 callback executor 的普通 `Call<T>.enqueue`：网络返回 → 第 47 课解析 → 将交付 Runnable 排入 executor → 用户收到结果。把 executor 换成主线程不等于 JSON 也在主线程转。如果解析成功后、投递任务真正运行前取消，这个包装器仍可能转给用户一个取消失败。
+
+换成 `suspend` 后，前文的跳过标记使默认适配不再依赖这套回调 executor；恢复地点主要由协程上下文决定。[对照实验](../labs/RetrofitLab.kt) 把普通回调送入一条手动放行的队列，确认转换计数先增加，再取消并放行，最终收到 `IOException("Canceled")`。不要用“代码写在界面类里”推断真实线程。
 
 ## 设计模式与取舍
 

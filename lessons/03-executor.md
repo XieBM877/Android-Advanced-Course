@@ -6,6 +6,8 @@
 
 线程池最大线程数写了 8，为什么多数时候只有 2 条在跑？异常为什么没进默认异常处理器？要分开看两关：池决定接不接任务，任务包装器决定结果往哪走。
 
+> **源码范围**：Android SDK 35 rev 1。源码来自 Android libcore；桌面 JVM 实验只复核任务状态。
+
 ## 先走调用链
 
 ```text
@@ -99,6 +101,38 @@ private V report(int s) throws ExecutionException {
 ```
 
 直接 `execute` 一个会抛出未捕获 RuntimeException 的普通 Runnable，与 `execute` 一个 FutureTask 不同。看的是任务有没有吞下异常，而非方法名字。`submit` 在提交阶段也可能同步抛拒绝异常，连 Future 都拿不到。Kotlin 的 `runCatching { pool.submit(...) }` 只圈住提交，不会捕获未来的执行失败。
+
+### 一个永远等不到的 Future，可能根本没开始执行
+
+把本课的 D 从 `execute` 换成 `submit`，继续用闸门固定 A、C 占用 worker、B 在唯一队列槽的前提。`submit` 创建 FutureTask 在先，`execute` 接受与否在后。**能拿到 Future，不等于它已经排进队列。**
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!java/util/concurrent/ThreadPoolExecutor.java:2052-2056`
+
+```java
+// 导读：CallerRunsPolicy 在池仍运行时直接执行传进来的 Runnable。对于 submit，这个 Runnable 就是包装后的 FutureTask。
+public void rejectedExecution(Runnable r, ThreadPoolExecutor e) {
+    if (!e.isShutdown()) {
+        r.run();
+    }
+}
+```
+
+**源码 · Android SDK Sources · API 35 rev 1**　`a!java/util/concurrent/ThreadPoolExecutor.java:2102-2103`
+
+```java
+// 导读：DiscardPolicy 的拒绝方法是空的，既不执行也不取消 FutureTask。正常返回只是通过了提交方法的控制流。
+public void rejectedExecution(Runnable r, ThreadPoolExecutor e) {
+}
+```
+
+| 策略 | 饱和时调用线程看到什么 | D 的结果对象 |
+|---|---|---|
+| AbortPolicy | `submit` 同步抛拒绝异常 | 调用者拿不到 Future |
+| CallerRunsPolicy | 池未关闭时直接跑 D，提交方法可能很慢 | D 正常结束或异常被包装，返回时已完成 |
+| DiscardPolicy | `submit` 看似成功 | D 不在队列，也没进终态；没有外部操作就一直等 |
+| DiscardOldestPolicy | 抛弃队头再提交 D | 在本例 FIFO 队列中，可能一直等的是 B 的 Future |
+
+被丢弃的 D 没有进入 `FutureTask.run`，当然没有 `setException` 可以读。超时 `get` 只限制这次等待，不会替你做取消。若调用方要求每份提交都有明确终态，就用能显式拒绝或确保结果完成的策略，不能靠抛弃任务“削峰”。另外，池已经 shutdown 时 CallerRunsPolicy 也不代跑。对照 [Java 实验](../labs/JavaLab.java) 的拒绝分支。
 
 ## 设计模式与取舍
 

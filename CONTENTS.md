@@ -26,7 +26,7 @@ flowchart TD
 
 | 步 | 课号 | 讲义与时序图 | 闭卷 |
 |---|---|---|---|
-| 01 | 01 | [HashMap：原来的 key 为什么找不到了](lessons/01-hash-map.md) | [练习](exercises/01-hash-map.md) |
+| 01 | 01 | [HashMap：碰撞、树化、扩容与消失的 key](lessons/01-hash-map.md) | [练习](exercises/01-hash-map.md) |
 | 02 | 33 | [ConcurrentHashMap 读写：为什么空桶 CAS，非空桶还要锁](lessons/33-chm.md) | [练习](exercises/33-chm.md) |
 | 03 | 34 | [ConcurrentHashMap 扩容与计算：迁移时读者去哪找](lessons/34-chm-transfer.md) | [练习](exercises/34-chm-transfer.md) |
 | 04 | 02 | [ThreadLocal：同一个 key，为什么读到别人的请求](lessons/02-thread-local.md) | [练习](exercises/02-thread-local.md) |

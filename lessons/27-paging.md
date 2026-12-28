@@ -6,6 +6,8 @@
 
 列表翻页失败后点“重试”，与下拉“刷新”有什么本质差别？把一次数据快照叫作一代 generation。翻页在这一代里补内容，刷新通常要换一代和一个新的 PagingSource。
 
+> **源码范围**：Paging 3.3.2。
+
 ## 先走调用链
 
 ```text
@@ -86,6 +88,38 @@ private suspend fun doInitialLoad() {
 `LoadResult.Page` 带数据和前后键；相应方向没有更多数据时给 null。`LoadResult.Error` 留给 UI 决定重试，`Invalid` 则表示这份结果已经不适合当前快照，应使其失效。重试不会自动把普通翻页错误变成刷新；刷新也不是把当前 key 强制加一。
 
 与 Room 合用时可以让 RemoteMediator 负责网络和写库，UI 读数据库 PagingSource。数据库变更引发失效和重新读库，不要又在同一列表拼一份网络数组。第 24 课的 diff 代数是列表提交机制，名字相近却不是这个 source generation。Java 使用对应异步适配时也要保留每代新建的约束。
+
+### 为什么 retry 还要记住上次滑到了哪里？
+
+**源码 · paging-common-android:3.3.2**　`pg!commonMain/androidx/paging/PageFetcherSnapshot.kt:118-137`
+
+```kotlin
+// 导读：RemoteMediator 与本地 source 各有重试入口。遍历不是重跑全部方向，而是只处理 Error；边界加载需要失败时保存的提示。
+remoteMediatorConnection?.retryFailed(remotePagingState)
+// change source (local) states
+sourceLoadStates.forEach { loadType, loadState ->
+    if (loadState !is Error) return@forEach
+
+    // Reset error state before sending hint.
+    if (loadType != REFRESH) {
+        stateHolder.withLock { state -> state.setLoading(loadType) }
+    }
+
+    retryLoadError(
+        loadType = loadType,
+        viewportHint = when (loadType) {
+            // ViewportHint is only used when retrying source PREPEND / APPEND.
+            REFRESH -> null
+            else -> stateHolder.withLock { state ->
+                state.failedHintsByLoadType[loadType]
+            }
+        }
+    )
+```
+
+设这一代编号 G7，首刷已成功，向前没有更多数据，向后请求 cursor C3 时网络错误。`retry` 的意思不是“把列表拉回第一页”，而是在仍有效的 G7 重试失败边界。代码为非 REFRESH 恢复 `failedHintsByLoadType`；提示描述视口需求，不等于最终传给服务器的 cursor。真正的 key 还由当前分页状态与数据源决定。
+
+若初次 REFRESH 失败，尚没有同样的后续视口进度可恢复，重试给的是 null hint；成功后在 141–149 行开始消费提示。若同时发生 invalidate，先记录新旧 source 身份，避免把新一代首刷误判成 retry 实现跳页。先在没有失效的对照组验证，再打开 Room 的失效联动。
 
 ## 设计模式与取舍
 

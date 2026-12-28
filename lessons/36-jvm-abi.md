@@ -6,6 +6,8 @@
 
 `Call<List<User>>` 的 List 在 JVM 已经擦除，Retrofit 为什么还能选对 Converter？请分开画三层：JVM 调用约定、可选的泛型元数据、编译器为恢复执行生成的状态机。
 
+> **源码范围**：Retrofit 3.0.0、Kotlin/JVM stdlib 2.1.10。分别读 JVM 产物和库的反射消费端。
+
 ## 先走调用链
 
 ```text
@@ -93,6 +95,25 @@ public static final java.lang.Object keepAcrossPause(int, kotlin.coroutines.Cont
 ```
 
 第一行真正返回的业务类型写在最后一个参数的下界，`getReturnType()` 得到的 Object 并不是目标 DTO。第二个方法把 `seed * 2` 保存到挂起点之后再加一，本次生成的 `label` 被用来选择 0、1 两个分支。再去同一输出找 `direct()`：它直接把 `delay` 的完成交还给上层，并没有同样的恢复后运算。**要先看正在反汇编的方法，再看指令**，不能在整个文件里搜到一个 switch 就认定每个 suspend 方法都会生成它。
+
+### 为什么读取通配符下界，不能一律取上界？
+
+**源码 · retrofit:3.0.0**　`rt!retrofit2/Utils.java:347-353`
+
+```java
+// 导读：这是 Retrofit 的定向解析工具，而不是能安全处理所有 Type 的万能反射函数。调用方已假定指定位置是符合预期的参数化签名。
+static Type getParameterLowerBound(int index, ParameterizedType type) {
+  Type paramType = type.getActualTypeArguments()[index];
+  if (paramType instanceof WildcardType) {
+    return ((WildcardType) paramType).getLowerBounds()[0];
+  }
+  return paramType;
+}
+```
+
+把本课实验的 `Continuation<? super List<String>>` 展开：第一层原始类型是 Continuation，实际参数 0 是通配符；该通配符下界是 `List<String>`，上界是 Object。继续取 List 的参数 0 才得到 String。若只读方法的 erased return type，或第一步就取通配符上界，结果都会太宽，转换器无法据此知道列表元素类型。
+
+对照普通 Java 返回 `Call<List<String>>`：外层由返回类型表达，不必去最后一个参数中找 Continuation。不要把两种入口拼成一条固定反射公式，也不要把这里的方法用于 `? extends Row` 的下界提取，那种通配符可能根本没有下界。查看 bytecode 时应同时标出是哪一个方法的 descriptor、Signature 和指令，而不是仅在整个 class 中搜到关键词。
 
 ## 设计模式与取舍
 

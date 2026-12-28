@@ -6,6 +6,8 @@
 
 后台连续 `postValue(A)`、`postValue(B)`，UI 只看到 B；换成两次 `setValue(B)` 却看到两次。LiveData 有两个不同关口：主线程前的一格待发槽、主线程内按观察者比较的版本号。
 
+> **源码范围**：LiveData 2.8.7。JVM 实验手动推进队列，区分待发槽与回调重入。
+
 ## 先走调用链
 
 ```text
@@ -86,7 +88,66 @@ observer.mLastVersion = mVersion;
 observer.mObserver.onChanged((T) mData);
 ```
 
-例：主线程同一调用栈先 post A 后立即 set B。B 同步走版本分发，等主线程返回队列再取 A，最后状态反而是 A。再考虑重入：O1 收到版本 1 后立刻 set 版本 2，`dispatchingValue` 的 138–157 行将本轮标记失效并重扫。若 O2 尚未处理 1，它可能只看到 2。LiveData 不是逐事件可靠广播。
+例：主线程同一调用栈先 post A 后立即 set B。B 同步走版本分发，等主线程返回队列再取 A，最后状态反而是 A。接下来去掉异步投递这个变量，只看同步回调里的重入。
+
+### O1 的回调又写了一次，为什么 O2 没见到第一版？
+
+这一次完全不调用 postValue。两个观察者均活跃，按 O1、O2 注册；LiveData 起始无值，版本和两个游标都是 -1。只让 O1 在收到 A 时写一次 B，不在收到 B 时再写。
+
+**源码 · lifecycle-livedata-core:2.8.7**　`ld!androidx/lifecycle/LiveData.java:137-144`
+
+```java
+// 导读：内层分发看见外层正在运行，只设置“本轮观察过时”并返回。新值与版本在调用这里以前就已经写入。
+void dispatchingValue(@Nullable ObserverWrapper initiator) {
+    if (mDispatchingValue) {
+        mDispatchInvalidated = true;
+        return;
+    }
+    mDispatchingValue = true;
+    do {
+        mDispatchInvalidated = false;
+```
+
+**源码 · lifecycle-livedata-core:2.8.7**　`ld!androidx/lifecycle/LiveData.java:149-158`
+
+```java
+// 导读：每调用一个观察者都检查是否需要重来。不是把所有旧版本排队，更不是恢复到原来的迭代位置。
+        for (Iterator<Map.Entry<Observer<? super T>, ObserverWrapper>> iterator =
+                mObservers.iteratorWithAdditions(); iterator.hasNext(); ) {
+            considerNotify(iterator.next().getValue());
+            if (mDispatchInvalidated) {
+                break;
+            }
+        }
+    }
+} while (mDispatchInvalidated);
+mDispatchingValue = false;
+```
+
+| 动作 | mData / mVersion | O1 游标 | O2 游标 | 下一步 |
+|---|---|---:|---:|---|
+| 外层 set A | A / 0 | -1 | -1 | 开始扫描 |
+| 进入 O1(A) | A / 0 | 0 | -1 | 用户代码写 B |
+| 内层 set B | B / 1 | 0 | -1 | 置失效，内层返回 |
+| 外层重扫 O1 | B / 1 | 1 | -1 | O1(B) 不再写入 |
+| 继续 O2 | B / 1 | 1 | 1 | O2 只收到 B |
+
+把注册顺序反过来，O2 在 O1 改值前已收到 A，重扫还会看到 B。同一组 `setValue` 就得出了两种通知轨迹。若 O1 每次都写回原值，版本照样增加，可能不断重扫；“避免递归进入”不等于“自动停止反馈循环”。用单向状态更新或先比较业务值来断开反馈。
+
+```mermaid
+sequenceDiagram
+    participant L as LiveData
+    participant A as O1
+    participant B as O2
+    L->>A: 通知 A，先记版本 0
+    A->>L: setValue B，版本变 1
+    L-->>A: 标记失效，内层返回
+    A-->>L: 外层恢复后中断旧遍历
+    L->>A: 重扫，通知 B
+    L->>B: 首次通知即为 B
+```
+
+**实测**：`python3 labs/run.py lifecycle` 使用真实的 AndroidX 2.8.7 分发实现。O1 先注册时日志是 `O1:A → O1:B → O2:B`；O2 先注册时为 `O2:A → O1:A → O2:B → O1:B`。另一次先 post A、post B、set C，最后才手动放行唯一的排队动作，得到 `C → B`。这三次对照把重入、注册顺序、待发槽分开了。
 
 ## 设计模式与取舍
 

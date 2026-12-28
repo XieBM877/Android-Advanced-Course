@@ -1,4 +1,6 @@
 import java.lang.reflect.Type
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
 import okhttp3.OkHttpClient
@@ -22,6 +24,8 @@ interface BadApi {
     fun missingAnnotation(): Call<String>
 }
 
+interface InheritedBadApi : BadApi
+
 private class TextFactory : Converter.Factory() {
     val resolutions = AtomicInteger()
     val conversions = AtomicInteger()
@@ -30,6 +34,26 @@ private class TextFactory : Converter.Factory() {
         resolutions.incrementAndGet()
         return Converter<ResponseBody, String> { conversions.incrementAndGet(); it.string() }
     }
+}
+
+private fun cancelBeforeCallback(client: OkHttpClient) {
+    val callbacks = LinkedBlockingQueue<Runnable>()
+    val converter = TextFactory()
+    val api = Retrofit.Builder().baseUrl("https://example.invalid/api/").client(client)
+        .callbackExecutor { callbacks.add(it) }.addConverterFactory(converter)
+        .build().create(FeedApi::class.java)
+    val call = api.item(42, null)
+    var failure: Throwable? = null
+    call.enqueue(object : Callback<String> {
+        override fun onResponse(call: Call<String>, response: Response<String>) = error("unexpected delivery")
+        override fun onFailure(call: Call<String>, t: Throwable) { failure = t }
+    })
+    val notify = checkNotNull(callbacks.poll(5, TimeUnit.SECONDS))
+    check(converter.conversions.get() == 1 && failure == null)
+    call.cancel()
+    notify.run()
+    check(failure is java.io.IOException && failure?.message == "Canceled")
+    println("48 OK  普通 Call 的成功转换已完成，交付前取消仍走失败回调")
 }
 
 fun main() = runBlocking {
@@ -67,7 +91,10 @@ fun main() = runBlocking {
         check(runCatching { lazy.missingAnnotation() }.exceptionOrNull() is IllegalArgumentException)
         check(runCatching { builder.validateEagerly(true).build().create(BadApi::class.java) }
             .exceptionOrNull() is IllegalArgumentException)
-        println("46 OK  两次调用只解析一次；错误接口在 lazy 与 eager 不同时机失败")
+        val inherited = builder.build().create(InheritedBadApi::class.java)
+        check(runCatching { inherited.missingAnnotation() }.exceptionOrNull() is IllegalArgumentException)
+        println("46 OK  同方法只解析一次；直接声明与继承的错误方法在 eager 下失败时机不同")
+        cancelBeforeCallback(client)
         withTimeout(10_000) {
             val error = runCatching { api.missing() }.exceptionOrNull()
             check(error is HttpException && error.code() == 404)
